@@ -66,6 +66,7 @@ Zotivity = {
     this.menuIDs = [];
     delete Zotero.Server.Endpoints["/zotivity/uris"];
     delete Zotero.Server.Endpoints["/zotivity/styles/install"];
+    delete Zotero.Server.Endpoints["/zotivity/find-fulltext"];
     for (let win of this.windows) this.removeFromWindow(win);
   },
 
@@ -100,6 +101,41 @@ Zotivity = {
       },
     };
     Zotero.Server.Endpoints["/zotivity/uris"] = Endpoint;
+
+    // Volltext suchen wie „Volltext finden“ in Zotero: Verlage über den Hochschulzugang (VPN, Proxy), offene Fassungen,
+    // Übersetzer je Verlag. Zotivity schickt höchstens wenige Einträge je Anfrage.
+    // Anfrage: {"items": ["groups/123:KEY", …]} → {"results": {"groups/123:KEY": {"found": true, "attachment": "ABCD1234"}}}
+    let FindFulltext = function () {};
+    FindFulltext.prototype = {
+      supportedMethods: ["POST"],
+      supportedDataTypes: ["application/json"],
+      permitBookmarklet: false,
+      async init(request) {
+        let data = (request && request.data) || {};
+        let results = {};
+        let add = Zotero.Attachments.addAvailableFile || Zotero.Attachments.addAvailablePDF;
+        for (let ref of (data.items || []).slice(0, 10)) {
+          try {
+            let [lib, key] = String(ref).split(":");
+            let libraryID = lib.startsWith("groups/")
+              ? Zotero.Groups.getLibraryIDFromGroupID(parseInt(lib.slice(7)))
+              : Zotero.Libraries.userLibraryID;
+            let item = libraryID && (await Zotero.Items.getByLibraryAndKeyAsync(libraryID, key));
+            if (!item || !item.isRegularItem()) {
+              results[ref] = { found: false, error: "Eintrag nicht gefunden" };
+              continue;
+            }
+            let att = await add.call(Zotero.Attachments, item);
+            results[ref] = { found: !!att, attachment: att ? att.key : null };
+          } catch (e) {
+            plugin.log("Volltext für " + ref + ": " + e);
+            results[ref] = { found: false, error: String(e) };
+          }
+        }
+        return [200, "application/json", JSON.stringify({ results })];
+      },
+    };
+    Zotero.Server.Endpoints["/zotivity/find-fulltext"] = FindFulltext;
 
     // Eigenen Stil aus dem CSL-Editor installieren – mit der Funktion, die auch „+“ in den Zotero-Einstellungen nutzt;
     // danach ist er sofort in Zotero und im Word-Plugin verfügbar. Nur Stile mit Zotivity-Kennung, damit kein

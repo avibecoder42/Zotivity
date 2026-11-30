@@ -6,6 +6,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import PurePath
 
@@ -13,6 +14,7 @@ from . import ai as ai_mod
 from . import export as export_mod
 from . import protocol
 from .errors import NotFound, ResearchError, SourceError, ZoteroWriteRefused
+from .fulltext_find import Finder, clean_doi, eric_id, filename, publisher
 from .http import Http
 from .pool import DEFAULT_PREFILTERS, evaluate, filter_pool, status_of, summarize, with_ids
 from .ports import KEY_NCBI, KEY_OPENALEX, KEY_SEMANTICSCHOLAR, KEY_ZOTERO_WEB, ChatModel, KeyStore, ZoteroPort
@@ -56,9 +58,13 @@ class ResearchConfig:
 class ResearchService:
     def __init__(self, store: Store, keys: KeyStore, zotero: dict[str, ZoteroPort] | None = None,
                  http: Http | None = None, chat: ChatModel | None = None, config: ResearchConfig | None = None,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, pdf_text: Callable[[bytes, int], str] | None = None,
+                 download_transport=None):
         self.store = store
         self.keys = keys
+        # Volltexte suchen: Text der ersten PDF-Seiten (Zotivity gibt seinen PDF-Leser mit) und Transport für die PDFs
+        self.pdf_text = pdf_text
+        self.download_transport = download_transport
         self.zotero = zotero or {}
         self.http = http or Http(sleep=sleep)
         self.chat = chat  # KI-Vorauswahl folgt in Phase 2b
@@ -984,8 +990,14 @@ class ResearchService:
             out.append({**{k: it[k] for k in ("id", "title", "authors", "year", "journal", "doi", "zotero_key", "zotero_lib")},
                         "folder": it["decision"].get("folder"), "state": protocol.fulltext_state(r), "reason": r.get("reason", ""),
                         "by": r.get("by", ""), "at": r.get("at", ""), "has_file": bool(r.get("has_file")),
-                        "set_aside": bool(r.get("removed_at"))})
+                        "set_aside": bool(r.get("removed_at")), "found_via": r.get("found_via", ""),
+                        "found_url": r.get("found_url", ""), "find_note": r.get("find_note", ""),
+                        "find_at": r.get("find_at", ""), "publisher": publisher(it.get("doi"))})
+        searchable = [x for x in out if x["zotero_key"] and not x["has_file"] and not x["set_aside"]]
         return {"items": out, "counts": dict(Counter(x["state"] for x in out)), "zotero_error": error,
+                "find": {"open": sum(1 for x in searchable if not x["find_at"]),
+                         "tried": sum(1 for x in searchable if x["find_at"]),
+                         "found": dict(Counter(x["found_via"] for x in out if x["found_via"]))},
                 "reasons": [x.strip() for x in p["criteria_out"].splitlines() if x.strip()],
                 "to_set_aside": sum(1 for x in out if x["state"] == "exclude" and not x["set_aside"] and x["id"] in linked)}
 
@@ -1023,6 +1035,98 @@ class ResearchService:
         self.store.mark_fulltext_removed(pid, done)
         self.store.log(pid, "fulltext_set_aside", library=lib, done=len(done), failed=len(failed))
         return {"done": len(done), "failed": failed, "tag": SET_ASIDE_TAG}
+
+    # ------------------------------------------------------------------------------------------ Volltexte suchen
+    def _finder(self) -> Finder:
+        if getattr(self, "_ft_finder", None) is None:
+            self._ft_finder = Finder(self.http, self.pdf_text or (lambda data, pages: ""), mailto=self.config.email or None,
+                                     openalex_key=self.keys.get(KEY_OPENALEX), s2_key=self.keys.get(KEY_SEMANTICSCHOLAR),
+                                     transport=self.download_transport, sleep=self.sleep)
+        return self._ft_finder
+
+    def find_fulltexts(self, pid: int, limit: int = 4, zotero: bool = True, add_doi: bool = True,
+                       again: bool = False) -> dict:
+        """„Volltexte suchen“ für eingeschlossene Treffer mit Zotero-Eintrag ohne Volltext – je Aufruf ein kleiner
+        Stapel (die Oberfläche ruft wiederholt auf und zeigt den Fortschritt). Je Treffer: 1. DOI ergänzen (OpenAlex,
+        Crossref; auch in Zotero eintragen), 2. Zotero selbst suchen lassen (Hochschulzugang; braucht das Plugin),
+        3. freie Fassungen suchen, prüfen und anhängen. again: schon versuchte nochmals."""
+        p = self.store.project(pid)
+        port = self.zotero_port(p["zotero_backend"])
+        if again:  # erster Aufruf von „Nochmals suchen“: bisher erfolglose wieder als offen
+            self.store.reset_fulltext_find(pid)
+        items, _ = self._pool_items(pid, p)
+        rows = self.store.fulltexts(pid)
+        todo = []
+        for it in items:
+            r = rows.get(it["id"]) or {}
+            if status_of(it) != "include" or not it["zotero_key"] or r.get("has_file") or r.get("removed_at"):
+                continue
+            if r.get("find_at"):
+                continue
+            todo.append(it)
+        batch = todo[:max(1, min(int(limit), 10))]
+        finder = self._finder()
+        counts: Counter = Counter()
+        prepared = []  # (Treffer, Bibliothek, DOI, Zotero-Daten, Notiz)
+        for it in batch:
+            lib = it["zotero_lib"] or p["target_library"]
+            if port.has_fulltext(lib, it["zotero_key"]):  # inzwischen in Zotero ergänzt
+                self.store.set_fulltext_find(pid, it["id"], "Zotero", "", "lag schon in Zotero", True)
+                counts["vorhanden"] += 1
+                continue
+            zdata = port.item_data(lib, it["zotero_key"])
+            doi = clean_doi(it.get("doi")) or clean_doi(zdata.get("DOI"))
+            if not doi:
+                m = re.search(r"^\s*DOI:\s*(\S+)", zdata.get("extra") or "", re.IGNORECASE | re.MULTILINE)
+                doi = clean_doi(m.group(1)) if m else ""
+            note = ""
+            if not doi and add_doi:
+                doi, src = finder.find_doi(it.get("title") or zdata.get("title") or "", it.get("year"))
+                if doi:
+                    port.set_doi(lib, it["zotero_key"], doi)
+                    rec = self.store.record(pid, it["id"])
+                    self.store.update_record_data(rec["id"], {**rec["data"], "doi": doi})
+                    note = f"DOI über {src} ergänzt"
+                    counts["DOI ergänzt"] += 1
+            prepared.append((it, lib, doi, zdata, note))
+
+        zotero_state = "off" if not zotero else ("web" if port.backend != "local" else "")
+        found: set[int] = set()
+        if zotero and port.backend == "local" and prepared:
+            for lib in sorted({x[1] for x in prepared}):
+                group = [x for x in prepared if x[1] == lib]
+                res = port.find_fulltext(lib, [x[0]["zotero_key"] for x in group])
+                if res is None:
+                    zotero_state = "plugin"  # Plugin fehlt oder ist zu alt
+                    break
+                for it, _, _, _, note in group:
+                    if (res.get(it["zotero_key"]) or {}).get("found"):
+                        self.store.set_fulltext_find(pid, it["id"], "Zotero", "", note, True)
+                        found.add(it["id"])
+                        counts["Zotero"] += 1
+
+        rest = [x for x in prepared if x[0]["id"] not in found]
+        with ThreadPoolExecutor(max_workers=4) as ex:  # verschiedene Server gleichzeitig, jeder höflich
+            outcomes = list(ex.map(lambda x: finder.free_pdf(x[0].get("title") or x[3].get("title") or "", x[2] or None,
+                                                             eric_id(x[3].get("url"), x[3].get("archiveLocation"),
+                                                                     x[3].get("extra"), x[0].get("url"))), rest))
+        for (it, lib, doi, zdata, note), out in zip(rest, outcomes):
+            if out.found:
+                try:
+                    port.attach_file(lib, it["zotero_key"], filename(zdata or it), out.data, out.url)
+                    self.store.set_fulltext_find(pid, it["id"], out.source, out.url, note, True)
+                    counts[out.source] += 1
+                    continue
+                except ResearchError as e:
+                    out.notes.append(f"Anhängen fehlgeschlagen: {e}")
+            reason = "; ".join(x for x in [note, *out.notes] if x)
+            if zotero_state == "":
+                reason = "; ".join(x for x in ["Zotero: nichts gefunden", reason] if x)
+            self.store.set_fulltext_find(pid, it["id"], "", "", reason, False)
+            counts["nicht gefunden"] += 1
+        self.store.log(pid, "fulltext_find", processed=len(batch), zotero=zotero_state or "on", **dict(counts))
+        return {"processed": len(batch), "remaining": len(todo) - len(batch), "run": dict(counts),
+                "zotero": zotero_state, **self.fulltext(pid, refresh="")}
 
     def flow(self, pid: int, language: str = "de") -> dict:
         data = protocol.flow(self, pid)
@@ -1075,7 +1179,8 @@ class ResearchService:
         p = self.store.project(pid)
         port = self.zotero_port(backend or p["zotero_backend"])
         return export_mod.execute(self.store, pid, port, confirm=confirm,
-                                  crossref=self.crossref() if crossref else None)
+                                  crossref=self.crossref() if crossref else None,
+                                  finder=self._finder() if crossref else None)
 
     def protocol(self, pid: int, kind: str = "md") -> tuple[str, str, str]:
         """(Inhalt, Dateiname, MIME-Typ)"""

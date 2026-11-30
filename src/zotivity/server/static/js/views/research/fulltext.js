@@ -7,7 +7,7 @@ import { update, ui, run, toast, openModal, closeModal, confirmDialog } from '..
 import * as api from '../../core/api.js';
 import { t } from '../../core/i18n.js';
 import { fmtInt } from '../../core/util.js';
-import { btn, iconBtn, card, textInput, notice, badge, emptyState, spinner } from '../../ui/components.js';
+import { btn, iconBtn, card, textInput, notice, badge, emptyState, spinner, checkbox } from '../../ui/components.js';
 import { icon } from '../../ui/icons.js';
 import { R, rs, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, authorsShort, folderLabel, workspace, zoteroSelect } from './common.js';
 
@@ -62,6 +62,8 @@ function row(it, data, project) {
       it.reason ? h('div', { class: 'muted small' }, it.reason) : null,
       it.by ? h('div', { class: 'muted small' }, it.by) : null,
       !it.zotero_key ? h('div', { class: 'muted small' }, t('noch nicht übergeben')) : null,
+      it.found_via ? h('div', { class: 'muted small', title: it.found_url || '' }, t('gefunden über {s}', { s: it.found_via }), it.find_note ? ` · ${it.find_note}` : '') : null,
+      it.find_at && !it.has_file ? h('div', { class: 'muted small' }, [t('nicht gefunden'), it.publisher, it.find_note].filter(Boolean).join(' · ')) : null,
       it.set_aside ? h('div', { class: 'muted small', title: t('In Zotero aus den Sammlungen dieser Recherche genommen; der Eintrag besteht weiter.') }, t('aus Sammlung genommen')) : null),
     h('td', { class: 'nowrap rs-q-actions' },
       it.zotero_key ? iconBtn('zotero', t('In Zotero zeigen'), () => api.openExternal(zoteroSelect(it.zotero_lib, it.zotero_key))) : null,
@@ -87,6 +89,65 @@ async function setAside(n) {
   update();
 }
 
+// „Volltexte suchen“: stapelweise (je Aufruf wenige Texte), bis nichts mehr offen ist oder „Anhalten“
+const fsearch = () => ui('rs-ft-search', { running: false, stop: false, done: 0, total: 0, run: {}, zotero: true, doi: true, zstate: '' });
+
+async function findLoop(again = false) {
+  const s = rs();
+  const st = fsearch();
+  if (st.running) return;
+  Object.assign(st, { running: true, stop: false, done: 0, total: 0, run: {}, zstate: '' });
+  update();
+  let first = true;
+  try {
+    while (!st.stop) {
+      const r = await api.post(`${R}/projects/${s.pid}/fulltext/find`, { limit: 4, zotero: st.zotero, doi: st.doi, again: again && first });
+      first = false;
+      s.fulltext = r;
+      st.done += r.processed;
+      st.total = st.done + r.remaining;
+      Object.entries(r.run || {}).forEach(([k, v]) => { st.run[k] = (st.run[k] || 0) + v; });
+      if (r.zotero) st.zstate = r.zotero;
+      update();
+      if (!r.processed || !r.remaining) break;
+    }
+  } catch (err) {
+    toast(err.message, 'error', 10000);
+  }
+  st.running = false;
+  invalidate('flow');
+  refreshSummary();
+  update();
+}
+
+const RUN_LABELS = () => ({ 'DOI ergänzt': t('DOI ergänzt'), Zotero: t('über Zotero'), 'nicht gefunden': t('nicht gefunden'), vorhanden: t('lag schon in Zotero') });
+
+function searchCard(data) {
+  const st = fsearch();
+  const find = data.find || { open: 0, tried: 0, found: {} };
+  const missing = data.items.filter(it => it.find_at && !it.has_file && !it.set_aside);
+  const byPublisher = {};
+  missing.forEach(it => { const k = it.publisher || t('ohne DOI'); byPublisher[k] = (byPublisher[k] || 0) + 1; });
+  const runLine = Object.entries(st.run).map(([k, v]) => `${RUN_LABELS()[k] || t('über {s}', { s: k })}: ${fmtInt(v)}`).join(' · ');
+  return card(t('Volltexte suchen'), 'search', h('div', { class: 'stack-sm' },
+    h('p', { class: 'muted small' }, t('Für Texte in Zotero ohne PDF: fehlende DOI ergänzen, Zotero selbst suchen lassen (Verlage mit Hochschulzugang, VPN) und freie Fassungen holen. Jede PDF wird geprüft (Titel auf den ersten Seiten); Bezahlschranken und Bot-Schutz werden nicht umgangen.')),
+    checkbox({ checked: st.doi, disabled: st.running, label: t('Fehlende DOI ergänzen und in Zotero eintragen'), onChange: v => { st.doi = v; update(); } }),
+    checkbox({ checked: st.zotero, disabled: st.running, label: t('Zotero selbst suchen lassen (braucht das Zotivity-Plugin)'), onChange: v => { st.zotero = v; update(); } }),
+    st.running ? h('div', { class: 'stack-sm' },
+      h('div', { class: 'row small' }, spinner(13), h('span', { class: 'grow' }, st.total ? t('{d} von {n} durchsucht', { d: fmtInt(st.done), n: fmtInt(st.total) }) : t('Suche läuft …'))),
+      btn(t('Anhalten'), { size: 'sm', kind: 'ghost', icon: 'stop', disabled: st.stop, onClick: () => { st.stop = true; update(); } }))
+      : h('div', { class: 'row wrap' },
+        btn(find.open ? t('Fehlende suchen ({n})', { n: fmtInt(find.open) }) : t('Fehlende suchen'), { size: 'sm', kind: 'primary', icon: 'search', disabled: !find.open,
+          why: t('Alle Texte mit Zotero-Eintrag haben einen Volltext oder wurden schon gesucht.'), onClick: () => findLoop(false) }),
+        find.tried ? btn(t('Nochmals versuchen ({n})', { n: fmtInt(find.tried) }), { size: 'sm', kind: 'ghost', icon: 'refresh', onClick: () => findLoop(true) }) : null),
+    runLine ? h('div', { class: 'small' }, runLine) : null,
+    st.zstate === 'plugin' ? notice('warning', t('Zotero konnte nicht selbst suchen: Das Zotivity-Plugin in Zotero fehlt oder ist zu alt. Unter Einstellungen → Zotero und Export „Plugin speichern“ und in Zotero neu installieren.')) : null,
+    st.zstate === 'web' ? h('div', { class: 'muted small' }, t('Über die Web-API kann Zotero nicht selbst suchen; dafür „Zotero auf diesem Computer“ wählen.')) : null,
+    missing.length ? h('div', { class: 'stack-sm' },
+      h('div', { class: 'small' }, t('Nicht gefunden, nach Verlag:')),
+      h('div', { class: 'muted small' }, Object.entries(byPublisher).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · '))) : null));
+}
+
 function refreshAll() {
   const s = rs();
   run(() => api.get(`${R}/projects/${s.pid}/fulltext?refresh=all`)).then(r => { s.fulltext = r; toast(t('Stand aus Zotero aktualisiert.'), 'success', 2000); update(); }).catch(() => {});
@@ -98,6 +159,7 @@ function sideCards(data) {
   const total = data.items.length;
   const assessed = (counts.include || 0) + (counts.exclude || 0);
   return [
+    searchCard(data),
     card(t('Stand'), 'check', h('div', { class: 'stack-sm' },
       h('div', { class: 'small' }, t('{a} von {b} Volltexten geprüft', { a: fmtInt(assessed), b: fmtInt(total) })),
       h('div', { class: 'rs-ft-filter' },
@@ -109,7 +171,7 @@ function sideCards(data) {
         : t('{n} ausgeschlossene Einträge liegen noch in den Sammlungen dieser Recherche.', { n: fmtInt(data.to_set_aside) })),
       btn(t('Aus Sammlungen nehmen …'), { size: 'sm', busy: isBusy('set-aside'), onClick: () => setAside(data.to_set_aside) }))) : null,
     card(t('So geht es'), 'info', h('div', { class: 'stack-sm small' },
-      h('p', null, t('Hole die PDFs in Zotero, etwa mit „Volltext finden“ oder über die Bibliothek. Beim nächsten Öffnen steht hier „vorhanden“.')),
+      h('p', null, t('Mit „Volltexte suchen“ oben holt Zotivity fehlende PDFs selbst. Was dort nicht gefunden wird, holst du in Zotero oder über die Bibliothek; beim nächsten Öffnen steht hier „vorhanden“.')),
       h('p', null, t('Du kannst jederzeit aufhören und später weitermachen. Protokoll und Flussdiagramm nennen den aktuellen Stand; offene Texte zählen dort als noch nicht geprüft.')),
       h('p', { class: 'muted' }, t('Wer diesen Schritt nicht nutzt, bekommt ein Protokoll, das die Auswahl nur bis zum Titel-/Abstract-Screening ausweist.')))),
   ];

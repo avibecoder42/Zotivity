@@ -314,7 +314,7 @@ Zotero. Jede Recherche gehört zu einem Zotivity-Projekt (die Projektseite zeigt
 | Ziel & Ordner | Zielbibliothek in Zotero; Ordner 1–20 (Kürzel 1–9), je einer Zotero-Sammlung zugeordnet |
 | Screening | Karten (J/K blättern, 1–9 Ordner, X ausschliessen, ? unsicher, G Grenzfall, A KI-Vorschlag übernehmen, Z rückgängig) oder Liste mit Sammel-Übernahme |
 | Übergabe | Plan je Ordner, dann nach Zotero – nur nach ausdrücklicher Bestätigung; Flussdiagramm und Suchprotokoll als Markdown/CSV im Stil von PRISMA-S; auf Wunsch ein KI-Entwurf für den Methodenteil |
-| Volltexte | freiwillig: Stand je Text (fehlt noch, vorhanden, nicht beschaffbar, eingeschlossen, ausgeschlossen mit Grund); fehlende PDFs halten nichts auf |
+| Volltexte | freiwillig: Stand je Text (fehlt noch, vorhanden, nicht beschaffbar, eingeschlossen, ausgeschlossen mit Grund); fehlende PDFs halten nichts auf; **Volltexte suchen** ergänzt fehlende DOIs, lässt Zotero suchen (Hochschulzugang) und hängt geprüfte freie Fassungen an |
 
 - **Stand und nächster Schritt:** Die Reiter zeigen, was erledigt ist (ein Häkchen, Zahlen bei Pool und Screening), die Zeile
   darunter sagt, was als Nächstes zu tun ist. **Weiter** wird blau, sobald im aktuellen Reiter nichts mehr offen ist; gesperrt ist nichts.

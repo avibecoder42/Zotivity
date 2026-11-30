@@ -456,6 +456,14 @@ Nach der Übergabe beschaffen Sie die Volltexte und prüfen sie; PRISMA verlangt
 
 Je Text setzen Sie **Einschliessen**, **Ausschliessen** (mit Grund) oder **Nicht beschaffbar** (mit Grund). Protokoll und Flussdiagramm nennen den aktuellen Stand; was offen ist, zählt dort als noch nicht geprüft. Ohne diesen Schritt weist das Protokoll die Auswahl nur bis zum Titel-/Abstract-Screening aus. Beim Volltext Ausgeschlossene bleiben in Zotero. **Aus Sammlungen nehmen …** nimmt sie nach Rückfrage aus den Sammlungen dieser Recherche und setzt das Schlagwort „litsearch-volltext-ausgeschlossen“; gelöscht wird nichts.
 
+**Volltexte suchen** (Karte rechts) holt fehlende PDFs für Texte, die schon in Zotero stehen – stapelweise, mit Fortschritt und **Anhalten**. Je Text in drei Schritten:
+
+1. **DOI ergänzen:** Fehlt die DOI (bei Treffern aus ERIC fast immer), sucht Zotivity sie über OpenAlex nach Titel und Jahr, sonst über Crossref, und trägt sie in Zotero ein. Ohne DOI findet auch Zoteros eigene Suche kaum etwas.
+2. **Zotero selbst suchen lassen:** wie „Volltext finden“ in Zotero – mit den Regeln je Verlag, dem Hochschulzugang (VPN, Proxy) und Zoteros eigenem Browser. Das braucht das Zotivity-Plugin ab Version 1.3.1 (Einstellungen → Zotero und Export → Plugin speichern, in Zotero neu installieren) und Zotero auf diesem Computer.
+3. **Freie Fassungen:** alle offenen Fundstellen bei OpenAlex (auch Repositorien), Semantic Scholar, Europe PMC, arXiv und ERIC. Jede PDF wird geprüft – wirklich eine PDF, der Titel (oder die DOI) steht auf den ersten Seiten – und als „Full Text PDF“ mit Quelladresse angehängt.
+
+Bezahlschranken und Bot-Schutz (z. B. „HTTP 403“) umgeht Zotivity nicht. Was nicht gefunden wird, steht je Text mit Grund in der Liste, dazu rechts eine Übersicht nach Verlag (zeigt, wo die Lizenz fehlt). **Nochmals versuchen** sucht die erfolglosen erneut, etwa mit VPN. Die Übergabe ergänzt fehlende DOIs schon beim Anlegen in Zotero (Option „Angaben vorher vervollständigen“).
+
 ## Forschungsstand
 
 Der Forschungsstand führt in fünf Schritten zu einem belegten Überblickstext. Jeder Schritt wartet auf Ihre Bestätigung; Sie können jederzeit zu einem früheren Schritt zurück. Jeder Schritt ist gleich aufgebaut: Oben stehen die fünf Schritte, darunter links der eingeklappte **Prompt** (Titel, Forschungsfrage, Korpora, Sprache, Ziel-Länge) und rechts die Knöpfe, mit denen es weitergeht – immer an derselben Stelle.

@@ -2,6 +2,27 @@
 
 All notable changes, newest first.
 
+## 1.3.1 – 2026-11-30
+
+### Added
+- **Find full texts** (Database search → Full texts): for texts already in Zotero without a PDF, in batches with
+  progress and Stop. Per text: (1) a missing DOI is looked up via OpenAlex by title and year, otherwise Crossref, and
+  written to Zotero – records from ERIC almost never have one, and without it Zotero's own search finds little;
+  (2) Zotero searches itself like "Find Full Text" (publisher rules, institutional access via VPN or proxy) through
+  the Zotivity plugin, which gets a new endpoint – install the plugin again; (3) open versions from OpenAlex (all
+  locations, repositories included), Semantic Scholar, Europe PMC, arXiv and ERIC. Every PDF is checked (really a
+  PDF, title or DOI on the first pages) and attached as "Full Text PDF" with its source. Paywalls and bot protection
+  are not circumvented. The list shows source or reason per text and the missing ones by publisher; "Try again"
+  repeats the unsuccessful ones. Tried on a real search: of 59 texts Zotero had not found, 50 got a DOI, 18 open
+  versions were attached and Zotero then found 12 more.
+- The handover adds missing DOIs too (option "Complete the details first").
+
+### Fixed
+- Database search: including records only goes into folders that exist. The list view used folder 1 when no folder
+  was set up, so included records were missing at the handover; it now asks to create a folder first. Records in a
+  folder that does not exist are shown under "Target & folders" with "Create as folder" and "Move to". Folders 7–20
+  can be chosen in the list too.
+
 ## 1.3.0 – 2026-11-27
 
 ### Changed

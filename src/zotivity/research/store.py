@@ -33,7 +33,7 @@ from pathlib import Path
 from .errors import NotFound
 from .records import dedup_keys, merge, normalize, same_work
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS project(
@@ -161,6 +161,11 @@ class Store:
         # v5: Tag der Suche in der Datenbank (RIS-Import: nicht der Tag des Imports)
         if "searched_on" not in {r["name"] for r in self._db.execute("PRAGMA table_info(run)")}:
             self._db.execute("ALTER TABLE run ADD COLUMN searched_on TEXT NOT NULL DEFAULT ''")
+        # v6: Volltexte suchen – woher (Zotero, OpenAlex …), Adresse, Grund bei Fehlschlag, wann
+        ft = {r["name"] for r in self._db.execute("PRAGMA table_info(fulltext)")}
+        for col in ("found_via", "found_url", "find_note", "find_at"):
+            if col not in ft:
+                self._db.execute(f"ALTER TABLE fulltext ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
 
     def close(self) -> None:
         with self._lock:
@@ -509,6 +514,21 @@ class Store:
                 db.execute("INSERT INTO fulltext(project_id, record_id, has_file, checked_at) VALUES(?, ?, ?, ?) "
                            "ON CONFLICT(project_id, record_id) DO UPDATE SET has_file = excluded.has_file, "
                            "checked_at = excluded.checked_at", (pid, rid, int(has), stamp))
+
+    def set_fulltext_find(self, pid: int, rid: int, via: str, url: str, note: str, has_file: bool) -> None:
+        """Ergebnis von „Volltexte suchen“ für einen Treffer (via: Zotero, OpenAlex …; "" = nicht gefunden)."""
+        with self.tx() as db:
+            db.execute("INSERT INTO fulltext(project_id, record_id, has_file, checked_at, found_via, found_url, find_note, find_at)"
+                       " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, record_id) DO UPDATE SET"
+                       " has_file = MAX(has_file, excluded.has_file), checked_at = excluded.checked_at,"
+                       " found_via = excluded.found_via, found_url = excluded.found_url,"
+                       " find_note = excluded.find_note, find_at = excluded.find_at",
+                       (pid, rid, int(has_file), now(), via, url, note, now()))
+
+    def reset_fulltext_find(self, pid: int) -> None:
+        """„Nochmals suchen“: Treffer ohne Volltext gelten wieder als nicht versucht."""
+        with self.tx() as db:
+            db.execute("UPDATE fulltext SET find_at = '' WHERE project_id = ? AND has_file = 0", (pid,))
 
     def mark_fulltext_removed(self, pid: int, record_ids: list[int]) -> None:
         stamp = now()

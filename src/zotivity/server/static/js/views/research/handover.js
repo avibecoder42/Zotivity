@@ -72,7 +72,7 @@ function confirmExport(plan) {
         h('li', null, tot.new === 1 ? t('1 Eintrag neu anlegen (Schlagwort „litsearch“)') : t('{n} Einträge neu anlegen (Schlagwort „litsearch“)', { n: fmtInt(tot.new) })),
         h('li', null, tot.link === 1 ? t('1 vorhandenen Eintrag dem Ordner zuordnen') : t('{n} vorhandene Einträge den Ordnern zuordnen', { n: fmtInt(tot.link) })),
         plan.create_collections.length ? h('li', null, t('Sammlungen anlegen: {c}', { c: plan.create_collections.join(', ') })) : null),
-      checkbox({ checked: st.crossref, label: t('Angaben vorher über Crossref vervollständigen (Band, Heft, Seiten, Vornamen)'), onChange: v => { st.crossref = v; update(); } }),
+      checkbox({ checked: st.crossref, label: t('Angaben vorher vervollständigen: fehlende DOI (OpenAlex, Crossref), Band, Heft, Seiten, Vornamen'), onChange: v => { st.crossref = v; update(); } }),
       notice('warning', t('Das schreibt in deine Zotero-Bibliothek. Rückgängig nur in Zotero selbst.'))),
     actions: () => [{ label: t('Abbrechen'), onClick: closeModal },
       { label: t('Jetzt nach Zotero schreiben'), kind: 'primary', icon: 'send', busy: isBusy('export'), onClick: doIt }],

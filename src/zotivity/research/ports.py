@@ -13,6 +13,7 @@ die User-ID ein), ``groups/<ID>`` eine Gruppe.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import Protocol, runtime_checkable
 
@@ -92,3 +93,37 @@ class ZoteroPort(Protocol):
     def set_aside(self, lib: str, item_key: str, collection_keys: list[str], tag: str) -> None:
         """Eintrag aus diesen Sammlungen nehmen und mit dem Schlagwort versehen; gelöscht wird nichts."""
         ...
+
+    def item_data(self, lib: str, item_key: str) -> dict:
+        """Felder eines Eintrags (``data`` im Format der Zotero-API)."""
+        ...
+
+    def set_doi(self, lib: str, item_key: str, doi: str) -> bool:
+        """DOI eintragen, wenn das Feld leer ist (Arten ohne DOI-Feld: Zeile „DOI: …“ in „Extra“). True = geschrieben."""
+        ...
+
+    def attach_file(self, lib: str, parent_key: str, filename: str, data: bytes, url: str = "") -> str:
+        """Datei als Anhang „Full Text PDF“ (mit Quelladresse) anhängen; Rückgabe: Schlüssel des Anhangs."""
+        ...
+
+    def find_fulltext(self, lib: str, item_keys: list[str]) -> dict[str, dict] | None:
+        """Zoteros eigenes „Volltext finden“ (nur lokal, über das Zotivity-Plugin): je Schlüssel {"found": bool};
+        None, wenn das nicht geht (Web-API, Plugin fehlt oder ist zu alt)."""
+        ...
+
+
+# Arten mit eigenem DOI-Feld in Zotero; bei den übrigen steht die DOI als „DOI: …“ im Feld „Extra“
+DOI_FIELD_TYPES = ("journalArticle", "conferencePaper", "preprint", "report", "thesis", "dataset", "book",
+                   "standard", "manuscript")
+
+
+def doi_patch(data: dict, doi: str) -> dict | None:
+    """Änderung, um die DOI einzutragen – None, wenn schon eine da ist."""
+    if (data.get("DOI") or "").strip():
+        return None
+    extra = data.get("extra") or ""
+    if re.search(r"^\s*DOI:\s*\S", extra, re.IGNORECASE | re.MULTILINE):
+        return None
+    if data.get("itemType") in DOI_FIELD_TYPES:
+        return {"DOI": doi}
+    return {"extra": (extra.rstrip() + "\n" if extra.strip() else "") + f"DOI: {doi}"}

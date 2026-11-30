@@ -6,12 +6,14 @@ liefert der KeyStore (``zotero-web``), die User-ID die Konfiguration oder ``/key
 
 from __future__ import annotations
 
+import hashlib
 import secrets
+import time
 from collections.abc import Iterator
 
 from .errors import ResearchError, SourceError
 from .http import Http
-from .ports import KEY_ZOTERO_WEB, MY_LIBRARY, KeyStore, is_fulltext
+from .ports import KEY_ZOTERO_WEB, MY_LIBRARY, KeyStore, doi_patch, is_fulltext
 
 API = "https://api.zotero.org"
 PAGE = 100
@@ -159,6 +161,42 @@ class ZoteroWebPort:
     def has_fulltext(self, lib: str, item_key: str) -> bool:
         return any(is_fulltext(c) for c in self.http.get_json(f"{API}/{self._lib(lib)}/items/{item_key}/children",
                                                               headers=self._headers()))
+
+    def item_data(self, lib: str, item_key: str) -> dict:
+        return (self.http.get_json(f"{API}/{self._lib(lib)}/items/{item_key}", headers=self._headers()) or {}).get("data") or {}
+
+    def set_doi(self, lib: str, item_key: str, doi: str) -> bool:
+        it = self.http.get_json(f"{API}/{self._lib(lib)}/items/{item_key}", headers=self._headers())
+        patch = doi_patch(it.get("data") or {}, doi)
+        if patch:
+            self.http.request("PATCH", f"{API}/{self._lib(lib)}/items/{item_key}", json=patch,
+                              headers={**self._headers(), "If-Unmodified-Since-Version": str(it["version"])})
+        return bool(patch)
+
+    def attach_file(self, lib: str, parent_key: str, filename: str, data: bytes, url: str = "") -> str:
+        """Wie lokal: Anhang anlegen, Upload anmelden, Datei hochladen (zotero.org nennt die Adresse), registrieren."""
+        obj = {"itemType": "attachment", "linkMode": "imported_url" if url else "imported_file", "title": "Full Text PDF",
+               "contentType": "application/pdf", "filename": filename, "parentItem": parent_key, "tags": [],
+               "relations": {}}
+        if url:
+            obj.update(url=url, accessDate=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        res = self._post(lib, "items", [obj])[0]
+        if not res.get("key"):
+            raise ResearchError(f"Anhang nicht angelegt: {res.get('error')}")
+        key = res["key"]
+        form = {"md5": hashlib.md5(data).hexdigest(), "filename": filename, "filesize": str(len(data)),  # noqa: S324
+                "mtime": str(int(time.time() * 1000))}
+        auth = self.http.request("POST", f"{API}/{self._lib(lib)}/items/{key}/file", data=form,
+                                 headers={**self._headers(), "If-None-Match": "*"}).json()
+        if not auth.get("exists"):
+            body = (auth.get("prefix") or "").encode("latin-1") + data + (auth.get("suffix") or "").encode("latin-1")
+            self.http.request("POST", auth["url"], content=body, headers={"Content-Type": auth.get("contentType") or ""})
+            self.http.request("POST", f"{API}/{self._lib(lib)}/items/{key}/file", data={"upload": auth["uploadKey"]},
+                              headers={**self._headers(), "If-None-Match": "*"})
+        return key
+
+    def find_fulltext(self, lib: str, item_keys: list[str]) -> dict[str, dict] | None:
+        return None  # Zoteros eigene Suche gibt es nur in der Zotero-App (lokal, über das Plugin)
 
     def set_aside(self, lib: str, item_key: str, collection_keys: list[str], tag: str) -> None:
         it = self.http.get_json(f"{API}/{self._lib(lib)}/items/{item_key}", headers=self._headers())

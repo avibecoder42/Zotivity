@@ -31,7 +31,7 @@ from zotivity.llm import ChatMessage, GenParams, LLMError, UsageMeter, make_chat
 from zotivity.research import ai as research_ai
 from zotivity.research.errors import ResearchError, SourceError, ZoteroWriteRefused
 from zotivity.research.http import Http
-from zotivity.research.ports import KEY_NCBI, KEY_OPENALEX, KEY_SEMANTICSCHOLAR, KEY_ZOTERO_WEB, MY_LIBRARY, is_fulltext
+from zotivity.research.ports import KEY_NCBI, KEY_OPENALEX, KEY_SEMANTICSCHOLAR, KEY_ZOTERO_WEB, MY_LIBRARY, is_fulltext, doi_patch
 from zotivity.research.service import ResearchConfig, ResearchService
 from zotivity.research.store import Store
 from zotivity.research.zotero_web import ZoteroWebPort
@@ -154,6 +154,25 @@ class ZoteroClientPort:
     def set_aside(self, lib: str, item_key: str, collection_keys: list[str], tag: str) -> None:
         with _zotero_errors():
             self._client().set_aside(lib, item_key, collection_keys, tag)
+
+    def item_data(self, lib: str, item_key: str) -> dict:
+        with _zotero_errors():
+            return self._client().item(lib, item_key).get("data") or {}
+
+    def set_doi(self, lib: str, item_key: str, doi: str) -> bool:
+        with _zotero_errors():
+            patch = doi_patch(self._client().item(lib, item_key).get("data") or {}, doi)
+            if patch:
+                self._client().update_fields(lib, item_key, patch)
+            return bool(patch)
+
+    def attach_file(self, lib: str, parent_key: str, filename: str, data: bytes, url: str = "") -> str:
+        with _zotero_errors():
+            return self._client().attach_file(lib, parent_key, filename, data, url)
+
+    def find_fulltext(self, lib: str, item_keys: list[str]) -> dict[str, dict] | None:
+        with _zotero_errors():
+            return self._client().find_fulltext(lib, item_keys)
 
 
 # ------------------------------------------------------------------------------------------------ Sprachmodell
@@ -299,6 +318,28 @@ class ResearchChat:
             raise ResearchError(f"{self.vendor}: Antwort war kein gültiges JSON.", "ai_format") from None
 
 
+
+def pdf_first_pages(data: bytes, pages: int = 3) -> str:
+    """Text der ersten Seiten einer PDF (für „Volltexte suchen“: steht der Titel darin?) – mit dem PDF-Leser von
+    Zotivity (PDFium), ohne die Datei irgendwo abzulegen ausser kurz im Temp-Ordner."""
+    import os
+    import tempfile
+
+    from pathlib import Path
+
+    from zotivity.extract.pdf import extract_pdf
+
+    fd, name = tempfile.mkstemp(suffix=".pdf")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        return " ".join(p.text for p in extract_pdf(Path(name), max_pages=pages).pages)
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
 def sync_prices(llm) -> None:
     """Preise aus Einstellungen → Sprachmodelle für die Kostenrichtwerte der Recherche (USD je 1 Mio. Token, wie
     in Zotivity ohne Rabatt für Token aus dem Cache). Andere Währungen bleiben aussen vor – die Recherche zeigt USD."""
@@ -319,7 +360,8 @@ def build_research_service(engine, db_path=None) -> ResearchService:
     engine.settings_store.on_change(lambda old, new: sync_prices(new.llm))
     ports = {"web": ZoteroWebPort(http, keys), "local": ZoteroClientPort(lambda: engine.zotero())}
     service = ResearchService(Store(db_path or research_db_file()), keys, ports, http=http,
-                              chat=ResearchChat(lambda: engine.settings, keys), config=ResearchConfig(default_backend="local"))
+                              chat=ResearchChat(lambda: engine.settings, keys), config=ResearchConfig(default_backend="local"),
+                              pdf_text=pdf_first_pages)
     prefer_local_zotero(service, keys)
     return service
 

@@ -185,6 +185,13 @@ class AiScreenIn(BaseModel):
     since: str | None = None                # Beginn des Durchgangs (aus der ersten Antwort)
 
 
+class FindFulltextIn(BaseModel):
+    limit: int = 4                          # Treffer je Aufruf (die Oberfläche ruft wiederholt auf)
+    zotero: bool = True                     # Zotero selbst suchen lassen (Plugin, Hochschulzugang)
+    doi: bool = True                        # fehlende DOI ergänzen und in Zotero eintragen
+    again: bool = False                     # schon versuchte nochmals
+
+
 class FulltextIn(BaseModel):
     record_ids: list[int]
     status: str = ""                        # "" (zurücksetzen) | not_retrieved | include | exclude
@@ -406,6 +413,10 @@ def make_router(svc: ResearchService) -> APIRouter:
     @r.post("/projects/{pid}/fulltext")
     def set_fulltext(pid: int, body: FulltextIn):
         return svc.set_fulltext(pid, body.record_ids, body.status, body.reason)
+
+    @r.post("/projects/{pid}/fulltext/find")
+    def fulltext_find(pid: int, body: FindFulltextIn):
+        return svc.find_fulltexts(pid, body.limit, body.zotero, body.doi, body.again)
 
     @r.post("/projects/{pid}/fulltext/set-aside")
     def fulltext_set_aside(pid: int, body: ConfirmIn):

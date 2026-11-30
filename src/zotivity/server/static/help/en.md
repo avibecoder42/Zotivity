@@ -455,6 +455,14 @@ After the handover you obtain the full texts and assess them; PRISMA asks for se
 
 For each text you set **Include**, **Exclude** (with reason) or **Not retrievable** (with reason). The log and the flow diagram state the current status; anything open counts as not yet assessed. Without this step the log documents the selection only up to title/abstract screening. Items excluded at full text stay in Zotero. **Take out of collections …** removes them from the collections of this search after confirmation and adds the tag “litsearch-volltext-ausgeschlossen”; nothing is deleted.
 
+**Find full texts** (card on the right) fetches missing PDFs for texts already in Zotero – in batches, with progress and **Stop**. For each text in three steps:
+
+1. **Add the DOI:** if it is missing (almost always for records from ERIC), Zotivity looks it up via OpenAlex by title and year, otherwise via Crossref, and writes it to Zotero. Without a DOI even Zotero's own search finds little.
+2. **Let Zotero search itself:** like "Find Full Text" in Zotero – with its rules per publisher, your institution's access (VPN, proxy) and Zotero's own browser. This needs the Zotivity plugin from version 1.3.1 (Settings → Zotero and export → Save plugin, install it again in Zotero) and Zotero on this computer.
+3. **Open versions:** all open locations at OpenAlex (repositories included), Semantic Scholar, Europe PMC, arXiv and ERIC. Every PDF is checked – really a PDF, the title (or DOI) on the first pages – and attached as "Full Text PDF" with its source address.
+
+Zotivity does not circumvent paywalls or bot protection (e.g. "HTTP 403"). What is not found is listed per text with the reason, plus an overview by publisher on the right (shows where a licence is missing). **Try again** searches the unsuccessful ones again, e.g. with VPN. The handover already adds missing DOIs when creating the items in Zotero (option "Complete the details first").
+
 ## Literature review
 
 The literature review leads in five steps to a fully referenced overview text. Each step waits for your confirmation; you can go back to an earlier step at any time. Every step has the same layout: the five steps at the top, below them the collapsed **Prompt** on the left (title, research question, corpora, language, target length) and on the right the buttons that take you further – always in the same place.

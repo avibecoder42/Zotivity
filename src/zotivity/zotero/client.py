@@ -465,6 +465,63 @@ class ZoteroClient:
             raise ZoteroError(f"Notiz konnte nicht angelegt werden: {res.get('error')}")
         return res["key"]
 
+    def attach_file(self, lib: str, parent_key: str, filename: str, data: bytes, url: str = "",
+                    content_type: str = "application/pdf", title: str = "Full Text PDF") -> str:
+        """Datei als Anhang an einen Eintrag hängen (wie Zoteros „Volltext finden“: Titel „Full Text PDF“, mit
+        Quelladresse). Ablauf der lokalen API: Anhang anlegen → /items/{key}/file (md5, Grösse) → Datei an die
+        Upload-Adresse → Upload registrieren. Danach wird geprüft, ob die Datei unverändert bei Zotero liegt."""
+        import hashlib
+        from datetime import datetime, timezone
+
+        obj: dict[str, Any] = {"itemType": "attachment", "linkMode": "imported_url" if url else "imported_file",
+                               "title": title, "contentType": content_type, "filename": filename,
+                               "parentItem": parent_key, "tags": [], "relations": {}}
+        if url:
+            obj.update(url=url, accessDate=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        res = self._post_objects(lib, "items", [obj])[0]
+        if not res.get("key"):
+            raise ZoteroError(f"Anhang nicht angelegt: {res.get('error')}")
+        key = res["key"]
+        md5 = hashlib.md5(data).hexdigest()  # noqa: S324 - Prüfsumme, wie Zotero sie verlangt
+        form = {"md5": md5, "filename": filename, "filesize": str(len(data)), "mtime": str(int(time.time() * 1000)),
+                "contentType": content_type}
+        auth = self._write("POST", f"/api/{lib}/items/{key}/file", data=form, headers={"If-None-Match": "*"}).json()
+        if not auth.get("exists"):
+            body = (auth.get("prefix") or "").encode("latin-1") + data + (auth.get("suffix") or "").encode("latin-1")
+            up = httpx.post(auth["url"], content=body, timeout=120,
+                            headers={"Content-Type": auth.get("contentType") or content_type})
+            if up.status_code >= 300:
+                raise ZoteroError(f"Hochladen der Datei fehlgeschlagen: HTTP {up.status_code}")
+            self._write("POST", f"/api/{lib}/items/{key}/file", data={"upload": auth["uploadKey"]},
+                        headers={"If-None-Match": "*"})
+        path = self.file_path(lib, self.item(lib, key))
+        if path is not None and path.is_file() and hashlib.md5(path.read_bytes()).hexdigest() != md5:  # noqa: S324
+            raise ZoteroError("Die Datei liegt nach dem Hochladen anders bei Zotero.")
+        return key
+
+    def update_fields(self, lib: str, key: str, fields: dict) -> None:
+        """Felder eines Eintrags ändern (PATCH; nur die genannten Felder)."""
+        current = self.item(lib, key)
+        self._write("PATCH", f"/api/{lib}/items/{key}", json=fields,
+                    headers={"If-Unmodified-Since-Version": str(current["version"])})
+
+    def find_fulltext(self, lib: str, keys: list[str]) -> dict[str, dict] | None:
+        """Zoteros eigenes „Volltext finden“ über das Zotivity-Plugin (Verlage mit Hochschulzugang, Proxy, Unpaywall).
+        Rückgabe je Schlüssel {"found": bool, "attachment": key | None}; None, wenn das Plugin den Endpunkt nicht
+        kennt (zu alt oder nicht installiert)."""
+        refs = [f"{lib}:{k}" for k in keys]
+        try:
+            r = self._request("POST", "/zotivity/find-fulltext", json={"items": refs},
+                              timeout=httpx.Timeout(60.0 + 45.0 * len(refs), connect=5.0))
+        except httpx.HTTPError as e:
+            raise ZoteroError(f"Zotero antwortet nicht: {e}") from e
+        if r.status_code == 404:
+            return None
+        if r.status_code >= 400:
+            raise ZoteroError(f"Zotero: Volltextsuche fehlgeschlagen ({r.status_code}): {r.text[:200]}")
+        results = (r.json() or {}).get("results") or {}
+        return {ref.split(":", 1)[1]: v for ref, v in results.items()}
+
     def update_note(self, lib: str, note_key: str, html: str) -> None:
         current = self.item(lib, note_key)
         self._write(

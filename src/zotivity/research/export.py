@@ -89,7 +89,7 @@ def plan(store: Store, pid: int, port: ZoteroPort, lib: str | None = None) -> di
 
 
 def execute(store: Store, pid: int, port: ZoteroPort, *, confirm: bool, lib: str | None = None,
-            crossref: Crossref | None = None, progress: Callable[[str], None] | None = None) -> dict:
+            crossref: Crossref | None = None, progress: Callable[[str], None] | None = None, finder=None) -> dict:
     if not confirm:
         raise ZoteroWriteRefused("Nach Zotero wird nur nach ausdrücklicher Bestätigung geschrieben.")
     if not port.can_write(lib or store.project(pid)["target_library"]):
@@ -98,7 +98,7 @@ def execute(store: Store, pid: int, port: ZoteroPort, *, confirm: bool, lib: str
     p = plan(store, pid, port, lib)
     lib = p["library"]
     known = collection_paths(port.collections(lib))
-    result = {"created": 0, "linked": 0, "failed": [], "collections_created": [], "enriched": 0}
+    result = {"created": 0, "linked": 0, "failed": [], "collections_created": [], "enriched": 0, "dois": 0}
     for f in p["folders"]:
         if not f["new"] and not f["link"]:
             continue
@@ -110,6 +110,14 @@ def execute(store: Store, pid: int, port: ZoteroPort, *, confirm: bool, lib: str
             for it in f["new"]:
                 rec = store.record(pid, it["id"])
                 data = rec["data"]
+                # Fehlende DOI ergänzen (OpenAlex, sonst Crossref): ERIC-Treffer haben fast nie eine – ohne DOI findet
+                # Zoteros „Volltext finden“ kaum etwas
+                if finder and not data.get("doi") and data.get("title"):
+                    doi, _src = finder.find_doi(data["title"], data.get("year"))
+                    if doi:
+                        data = {**data, "doi": doi}
+                        store.update_record_data(rec["id"], data)
+                        result["dois"] += 1
                 if crossref and data.get("doi"):
                     try:
                         enriched = enrich(data, crossref.work(data["doi"]))
