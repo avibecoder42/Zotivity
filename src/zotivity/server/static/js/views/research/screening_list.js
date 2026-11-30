@@ -7,8 +7,8 @@ import { update, ui, toast, confirmDialog } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { t } from '../../core/i18n.js';
 import { fmtInt, debounce } from '../../core/util.js';
-import { btn, card, field, select, checkbox, emptyState } from '../../ui/components.js';
-import { R, rs, busy, isBusy, invalidate, refreshSummary, folderLabel, authorsShort, aiVisible } from './common.js';
+import { btn, card, field, select, checkbox, emptyState, notice } from '../../ui/components.js';
+import { R, rs, busy, isBusy, invalidate, refreshSummary, folderLabel, authorsShort, aiVisible, openTab } from './common.js';
 
 const PAGE = 100;
 const summaryLater = debounce(refreshSummary, 600);
@@ -20,7 +20,10 @@ function ls() {
   return l;
 }
 
-const slotsOf = p => (p.folder_map || []).map(f => Number(f.slot)).filter(n => n >= 1 && n <= 6);
+const NO_FOLDER = () => t('Zuerst unter „Ziel & Ordner“ einen Ordner anlegen: Aufgenommene Treffer kommen in einen Ordner, und nur so gelangen sie bei der Übergabe nach Zotero.');
+
+// Angelegte Ordner (alle, nicht nur 1–6: sonst fielen Vorschläge für Ordner 7–20 auf den ersten zurück)
+const slotsOf = p => (p.folder_map || []).map(f => Number(f.slot)).filter(n => n >= 1 && n <= 20).sort((a, b) => a - b);
 const isDecided = it => !!(it.decision && it.decision.status !== 'open');
 // In der Liste bearbeitbar: offene Treffer; in der Auswahl „unsicher“ auch die als unsicher markierten
 const listable = status => it => !isDecided(it) || (status === 'maybe' && it.decision.status === 'maybe');
@@ -32,9 +35,13 @@ function rowState(it) {
   const p = rs().project;
   const ai = aiVisible() && it.ai && it.ai.label ? it.ai : null;
   const slots = slotsOf(p);
-  const fallback = l.folder || slots[0] || 1;
-  const def = { on: !!(ai && ai.label === 'include'), folder: ai && slots.includes(ai.folder) ? ai.folder : fallback, keep: false };
-  return { ...def, ...(l.over.get(it.id) || {}), ai };
+  // Ohne angelegten Ordner lässt sich nichts aufnehmen (früher still „Ordner 1“, den es nicht gab)
+  const fallback = slots.includes(l.folder) ? l.folder : (slots[0] || null);
+  const folder = ai && slots.includes(ai.folder) ? ai.folder : fallback;
+  const def = { on: !!(ai && ai.label === 'include') && folder != null, folder, keep: false };
+  const r = { ...def, ...(l.over.get(it.id) || {}), ai };
+  if (r.folder == null || !slots.includes(r.folder)) Object.assign(r, { folder: fallback, on: r.on && fallback != null });
+  return r;
 }
 
 // Was „Übernehmen“ mit der Zeile macht
@@ -71,7 +78,7 @@ function row(it, p, queue) {
   const slots = slotsOf(p);
   const open = !!l.open[it.id];
   return h('div', { key: it.id, class: ['rs-lrow', r.on && 'on', r.ai && `ai-${r.ai.label}`, f === 'exclude' && 'out'] },
-    checkbox({ checked: r.on, onChange: v => setRow(it, { on: v, keep: false }) }),
+    checkbox({ checked: r.on, disabled: !slots.length, title: slots.length ? '' : NO_FOLDER(), onChange: v => setRow(it, { on: v, keep: false }) }),
     h('div', { class: 'rs-lrow-main' },
       h('button', { type: 'button', class: 'rs-link rs-lrow-title', onclick: () => { l.open[it.id] = !open; update(); } }, it.title || t('(ohne Titel)')),
       h('div', { class: 'muted small' }, [it.year, authorsShort(it.authors), it.journal].filter(Boolean).join(' · '),
@@ -95,6 +102,7 @@ function section(sec, items, p, queue) {
   return h('section', { key: sec.id, class: ['rs-lsec', `rs-lsec-${sec.id}`] },
     h('div', { class: 'rs-lsec-head' },
       checkbox({ checked: allOn, indeterminate: !allOn && items.some(it => rowState(it).on), label: `${sec.label()} (${fmtInt(items.length)})`,
+        disabled: !slotsOf(p).length, title: slotsOf(p).length ? '' : NO_FOLDER(),
         onChange: v => { items.forEach(it => { const { ai, ...cur } = rowState(it); l.over.set(it.id, { ...cur, on: v, keep: false }); }); update(); } })),
     items.slice(0, limit).map(it => row(it, p, queue)),
     items.length > limit ? h('div', { class: 'row center' },
@@ -154,12 +162,15 @@ export function listSideCard(queue, { onUndo, status = 'open' }) {
   const slots = slotsOf(p);
   return card(t('Übernehmen'), 'check', h('div', { class: 'stack-sm' },
     h('div', { class: 'small' }, t('{i} aufnehmen · {x} ausschliessen · {o} bleiben offen', { i: fmtInt(n('include')), x: fmtInt(n('exclude')), o: fmtInt(n('open')) })),
-    slots.length ? field(t('Ordner für Angehakte ohne Vorschlag'), select({ value: String(l.folder || slots[0]),
+    slots.length ? field(t('Ordner für Angehakte ohne Vorschlag'), select({ value: String(slots.includes(l.folder) ? l.folder : slots[0]),
       options: slots.map(x => ({ value: String(x), label: `${x} · ${folderLabel(p, x)}` })), onChange: v => { l.folder = Number(v); update(); } }))
-      : h('div', { class: 'warn-text small' }, t('Noch keine Ordner zugeordnet (Reiter „Ziel & Ordner“).')),
+      : notice('warning', NO_FOLDER(), h('div', { class: 'notice-actions' },
+        btn(t('Zu „Ziel & Ordner“'), { size: 'sm', icon: 'folder', onClick: () => openTab('folders') }))),
     !aiVisible() ? checkbox({ checked: l.excludeRest, label: t('Nicht Angehakte ausschliessen (ausser Grenzfälle und ohne Abstract)'),
       onChange: v => { l.excludeRest = v; update(); } }) : null,
-    btn(t('Übernehmen …'), { kind: 'primary', icon: 'check', busy: isBusy('bulk'), disabled: !(n('include') + n('exclude')), onClick: () => commit(queue, onUndo, status) }),
+    // Ohne Ordner nichts übernehmen: Treffer mit KI-Vorschlag „passend“ würden sonst ausgeschlossen statt aufgenommen
+    btn(t('Übernehmen …'), { kind: 'primary', icon: 'check', busy: isBusy('bulk'), disabled: !slots.length || !(n('include') + n('exclude')),
+      why: !slots.length ? NO_FOLDER() : '', onClick: () => commit(queue, onUndo, status) }),
     h('div', { class: 'muted small' }, aiVisible()
       ? t('Nicht angehakt mit KI-Vorschlag „passend“ oder „nicht passend“ wird ausgeschlossen. Grenzfälle, Treffer ohne Abstract und ohne Vorschlag bleiben offen, ausser du hakst sie an. Rückgängig: Z.')
       : t('Ohne KI bleiben nicht angehakte Treffer offen, ausser du wählst oben „ausschliessen“. Rückgängig: Z.'))));

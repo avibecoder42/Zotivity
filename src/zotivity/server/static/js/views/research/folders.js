@@ -263,6 +263,32 @@ function removeFolder(i) {
   });
 }
 
+// Aufgenommene Treffer in einem Ordner, den es nicht (mehr) gibt (z. B. aus der Sammel-Übernahme ohne Ordner bis 1.3.0):
+// Sie fehlen bei der Übergabe – als Ordner anlegen oder in einen angelegten verschieben
+function orphanNotice(slot, count) {
+  const s = rs();
+  const d = draft().d;
+  const targets = (s.project.folder_map || []).filter(o => Number(o.slot) !== slot);
+  const x = ui(`rs-orphan-${s.pid}-${slot}`, { to: '' });
+  const to = x.to || (targets[0] ? String(targets[0].slot) : '');
+  const move = async () => {
+    const r = await busy(`orphan-${slot}`, () => api.post(`${R}/projects/${s.pid}/folders/move`, { from_slot: slot, to_slot: Number(to) }));
+    if (!r) return;
+    invalidate('queue', 'pool', 'plan');
+    refreshSummary();
+    toast(t('{k} Treffer nach Ordner {to} verschoben.', { k: r.moved, to }), 'success', 5000);
+  };
+  return h('div', { key: `orphan-${slot}` }, notice('warning',
+    t('Ordner {n} gibt es nicht, aber {k} aufgenommene Treffer liegen darin. So fehlen sie bei der Übergabe.', { n: slot, k: count }),
+    h('div', { class: 'notice-actions row wrap' },
+      btn(t('Als Ordner {n} anlegen', { n: slot }), { size: 'sm', icon: 'plus', disabled: d.folder_map.length >= maxFolders(),
+        onClick: () => { d.folder_map.push({ slot, label: '', path: '' }); d.folder_map.sort((a, b) => a.slot - b.slot); touchDraft(); } }),
+      targets.length ? [
+        select({ value: to, label: t('Verschieben nach'), options: targets.map(o => ({ value: String(o.slot), label: `${o.slot} · ${folderLabel(s.project, o.slot)}` })),
+          onChange: v => { x.to = v; update(); } }),
+        btn(t('Verschieben'), { size: 'sm', busy: isBusy(`orphan-${slot}`), onClick: move })] : null)));
+}
+
 // ------------------------------------------------------------------ Ziel in Zotero
 // Auswahl der Zielbibliothek; steht auch im Pool beim Abgleich, wo sie zuerst gebraucht wird
 export function librarySelect(onChanged) {
@@ -326,6 +352,8 @@ export function foldersTab() {
         questionHint(),
         h('datalist', { id: listId }, [...known].map(p => h('option', { value: p }))),
         d.folder_map.length ? null : h('div', { class: 'muted small' }, t('Noch keine Ordner. Mit „Ordner hinzufügen“ anlegen oder per KI-Vorschlag.')),
+        Object.entries(byFolder).filter(([n, k]) => Number(k) > 0 && !d.folder_map.some(f => Number(f.slot) === Number(n)))
+          .map(([n, k]) => orphanNotice(Number(n), Number(k))),
         h('div', { class: 'rs-folders' }, d.folder_map.map((f, i) => h('div', { class: 'rs-folder-row', key: f.slot },
           h('span', { class: 'rs-folder-no', title: byFolder[f.slot] ? t('{k} Treffer aufgenommen', { k: byFolder[f.slot] }) : '' },
             t('Ordner {n}', { n: f.slot }), byFolder[f.slot] ? h('span', { class: 'muted' }, ` (${byFolder[f.slot]})`) : null),

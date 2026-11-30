@@ -2747,5 +2747,11 @@ export default {
   'Alle übrigen Texte sind aktuell. Nicht erneut gelesen – mit Fehler oder ohne Text: {n}.': 'All other texts are up to date. Not read again – with errors or without text: {n}.',
   'Erneut versuchen: die Texte mit Fehler oder ohne Text dieses Korpus nochmals lesen ({n})': 'Try again: read the texts with errors or without text of this corpus once more ({n})',
   'Fehlerhafte Texte erneut versuchen ({n})': 'Try texts with errors again ({n})',
+  'Zuerst unter „Ziel & Ordner“ einen Ordner anlegen: Aufgenommene Treffer kommen in einen Ordner, und nur so gelangen sie bei der Übergabe nach Zotero.': 'First create a folder under “Target & folders”: included records go into a folder, and only that way do they reach Zotero at the handover.',
+  'Zu „Ziel & Ordner“': 'To “Target & folders”',
+  'Ordner {n} gibt es nicht, aber {k} aufgenommene Treffer liegen darin. So fehlen sie bei der Übergabe.': 'Folder {n} does not exist, but {k} included records are in it. That way they are missing at the handover.',
+  'Als Ordner {n} anlegen': 'Create as folder {n}',
+  'Verschieben': 'Move',
+  '{k} Treffer nach Ordner {to} verschoben.': '{k} records moved to folder {to}.',
   'Abbildungen in PDFs: am besten vor dem ersten Indexieren unter Einstellungen → Index einschalten. Zotivity findet sie beim Einlesen und lässt sie von einem Modell beschreiben, das Bilder versteht (meist reicht das Hilfsmodell) – auf Wunsch nach jedem Indexieren automatisch. Unter Fragen z. B. „Beschreibe Abbildung 1 in …“ fragen. Mehr in der Hilfe unter „Abbildungen“.': 'Figures in PDFs: best switch them on under Settings → Index before the first indexing run. Zotivity finds them while reading and has them described by a model that understands images (the helper model is usually enough) – automatically after each indexing run if you like. Under Ask, ask e.g. “Describe Figure 1 in …”. More in the help under “Figures”.',
 };

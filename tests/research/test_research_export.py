@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from test_research_pool_screening import make_project
 
-from zotivity.research.errors import ZoteroWriteRefused
+from zotivity.research.errors import ResearchError, ZoteroWriteRefused
 from zotivity.research.export import collection_paths
 
 
@@ -80,6 +80,9 @@ def test_no_write_access(service, zotero):
 
 def test_unassigned_folder(service, zotero):
     pid, ids = setup_pool(service, zotero)
-    service.decide(pid, ids["W1"], "include", 5)  # Ordner 5 ist nicht zugeordnet
+    # Ordner 5 ist nicht angelegt: Aufnehmen lehnt die App ab; ältere Fassungen konnten solche Entscheide speichern
+    with pytest.raises(ResearchError, match="Ordner 5 gibt es nicht"):
+        service.decide(pid, ids["W1"], "include", 5)
+    service.store.add_decision(pid, ids["W1"], "include", 5)
     plan = service.export_plan(pid)
     assert len(plan["unassigned"]) == 1 and plan["totals"]["new"] == 0

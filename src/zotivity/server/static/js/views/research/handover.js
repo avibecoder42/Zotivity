@@ -6,7 +6,7 @@ import * as api from '../../core/api.js';
 import { t, language } from '../../core/i18n.js';
 import { fmtInt, copyToClipboard } from '../../core/util.js';
 import { btn, card, field, segmented, checkbox, notice, badge, emptyState, spinner, textArea, textInput } from '../../ui/components.js';
-import { R, rs, enc, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, loadProject, aiInfo, tokenText, noteUsage, saveLater, saveState, targetName } from './common.js';
+import { R, rs, enc, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, loadProject, aiInfo, tokenText, noteUsage, saveLater, saveState, targetName, openTab } from './common.js';
 import { estimateLine } from './project.js';
 
 const hst = () => ui('rs-handover', { backend: null, crossref: true, status: {}, preview: null });
@@ -108,7 +108,8 @@ function zoteroCard() {
     const tot = plan.totals;
     body = h('div', { class: 'stack' },
       folderTable(plan),
-      plan.unassigned.length ? notice('warning', t('{n} eingeschlossene Treffer haben keinen zugeordneten Ordner und werden nicht übertragen.', { n: plan.unassigned.length })) : null,
+      plan.unassigned.length ? notice('warning', t('{n} eingeschlossene Treffer haben keinen zugeordneten Ordner und werden nicht übertragen.', { n: plan.unassigned.length }),
+        h('div', { class: 'notice-actions' }, btn(t('Zu „Ziel & Ordner“'), { size: 'sm', icon: 'folder', onClick: () => openTab('folders') }))) : null,
       !plan.can_write ? notice('warning', backend === 'local'
         ? h('div', null, t('Schreiben in Zotero ist noch nicht freigegeben.'), h('div', { class: 'notice-actions' }, btn(t('Freigabe in Zotero anfordern'), { size: 'sm', busy: isBusy('authorize'), onClick: authorize })))
         : t('Der API-Schlüssel darf in diese Bibliothek nicht schreiben.')) : null,

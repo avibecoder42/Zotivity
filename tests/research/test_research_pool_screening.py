@@ -327,3 +327,22 @@ def test_more_folders_and_move(service, sim):
     assert service.undo(pid)["count"] == 2 and service.summary(pid)["by_folder"] == {"12": 2}
     with pytest.raises(ResearchError):
         service.move_folder(pid, 1, 1)
+
+
+def test_include_only_into_existing_folders(service):
+    """Ohne angelegten Ordner landeten Treffer der Sammel-Übernahme in „Ordner 1“, den es nicht gab, und fehlten bei
+    der Übergabe. Aufnehmen und Verschieben gehen nur in angelegte Ordner; Verschieben aus einem fehlenden geht."""
+    from zotivity.research.errors import ResearchError
+
+    pid = service.create_project({"title": "Ohne Ordner"})["id"]
+    run = service.store.add_run(pid, kind="import", source="ris")
+    service.store.add_records(pid, run, [{"title": f"Arbeit {i}"} for i in range(3)])
+    ids = [r["id"] for r in service.store.records(pid)]
+    with pytest.raises(ResearchError, match="Ordner 1 gibt es nicht"):
+        service.decide_bulk(pid, [{"record_id": ids[0], "status": "include", "folder": 1}])
+    service.store.add_decision(pid, ids[1], "include", 1)  # Entscheid aus einer älteren Fassung
+    service.update_project(pid, {"folder_map": [{"slot": 2, "label": "Kurzscreening", "path": "Kurzscreening"}]})
+    with pytest.raises(ResearchError, match="Ordner 3 gibt es nicht"):
+        service.move_folder(pid, 1, 3)
+    assert service.move_folder(pid, 1, 2)["moved"] == 1
+    assert service.decide_bulk(pid, [{"record_id": ids[2], "status": "include", "folder": 2}])["count"] == 1

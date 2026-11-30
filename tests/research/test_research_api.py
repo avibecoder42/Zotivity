@@ -110,7 +110,8 @@ def test_phase2a_endpoints(client, sim):
     assert info["disciplines"]["edu"] == "Erziehungswissenschaft" and "europepmc" in info["translatable"]
     assert "eric" in client.get("/api/research/sources/suggest?disciplines=edu").json()["sources"]
 
-    p = client.post("/api/research/projects", headers=H, json={"title": "Grenzfälle", "settings": {"sources": ["pubmed", "eric", "nix"]}}).json()
+    p = client.post("/api/research/projects", headers=H, json={"title": "Grenzfälle", "settings": {"sources": ["pubmed", "eric", "nix"]},
+                                                                     "folder_map": [{"slot": 1, "label": "A", "path": "A"}]}).json()
     pid = p["id"]
     assert p["settings"]["sources"] == ["pubmed", "eric"]
     p = client.put(f"/api/research/projects/{pid}", headers=H, json={"settings": {"disciplines": ["edu"]}}).json()

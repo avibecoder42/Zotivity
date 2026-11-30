@@ -661,6 +661,10 @@ class ResearchService:
         current = s.get("current_reviewer") or ""
         return current if current in (s.get("reviewers") or []) else self.config.user_name
 
+    def _folder_slots(self, pid: int) -> set[int]:
+        """Nummern der Ordner, die unter „Ziel & Ordner“ angelegt sind."""
+        return {int(f["slot"]) for f in (self.store.project(pid).get("folder_map") or []) if str(f.get("slot", "")).isdigit()}
+
     def _decision_row(self, pid: int, rid: int, status: str, folder, reason: str, by: str | None,
                       borderline: bool | None, borderline_reason: str | None, ai: dict, ai_shown: bool | None,
                       method: str, batch: str = "") -> dict:
@@ -671,6 +675,9 @@ class ResearchService:
                 raise ResearchError("Beim Aufnehmen fehlt der Ordner.")
             if int(folder) not in FOLDER_SLOTS:
                 raise ResearchError(f"Ordner 1–{export_mod.MAX_FOLDERS}.")
+            if int(folder) not in self._folder_slots(pid):
+                # Sonst landen Treffer in einem Ordner ohne Sammlung und fehlen bei der Übergabe
+                raise ResearchError(f"Ordner {int(folder)} gibt es nicht. Lege ihn zuerst unter „Ziel & Ordner“ an.")
         else:
             folder = None
         if method not in self.METHODS:
@@ -715,6 +722,8 @@ class ResearchService:
         „rückgängig“ nimmt die ganze Verschiebung zurück."""
         if src == dst or src not in FOLDER_SLOTS or dst not in FOLDER_SLOTS:
             raise ResearchError("Ungültige Ordner zum Verschieben.")
+        if dst not in self._folder_slots(pid):
+            raise ResearchError(f"Ordner {dst} gibt es nicht. Lege ihn zuerst unter „Ziel & Ordner“ an.")
         current = [d for d in self.store.current_decisions(pid).values() if d["status"] == "include" and d["folder"] == src]
         if not current:
             return {"moved": 0}
