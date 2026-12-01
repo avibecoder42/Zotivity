@@ -56,6 +56,8 @@ export const plural = (n, one, many) => `${fmtInt(n)} ${n === 1 ? one : many}`;
 
 // „1 Text“ / „3 Texte“ (übersetzbar)
 export const nTexts = n => (n === 1 ? t('{n} Text', { n: fmtInt(n) }) : t('{n} Texte', { n: fmtInt(n) }));
+// … im Dativ: „aus 1 Text“ / „aus 3 Texten“
+export const nTextsDat = n => (n === 1 ? t('{n} Text', { n: fmtInt(n) }) : t('{n} Texten', { n: fmtInt(n) }));
 
 // Indexiert = mit dem aktiven Modell durchsuchbar – auch Texte, die nur auf erneutes Lesen warten („zu aktualisieren“)
 export const nIndexed = x => (x.indexed || 0) + (x.refresh || 0);

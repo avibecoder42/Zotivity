@@ -29,6 +29,26 @@ const EFFORTS = () => [
   { value: '', label: t('Standard des Modells') }, { value: 'low', label: t('niedrig (schnell, günstig)') }, { value: 'medium', label: t('mittel') },
   { value: 'high', label: t('hoch') }, { value: 'xhigh', label: t('sehr hoch') }, { value: 'max', label: t('maximal') },
 ];
+const EFFORT_NAMES = () => ({ minimal: t('minimal'), low: t('niedrig'), medium: t('mittel'), high: t('hoch'), xhigh: t('sehr hoch'), max: t('maximal') });
+
+// Denktiefe: Werte, die der Server dieses Modells abgelehnt hat, bietet die Auswahl nicht mehr an (ausser dem
+// eingestellten, mit Hinweis, was Zotivity stattdessen schickt)
+function effortField(pid, model, effort, onChange) {
+  const s = st();
+  const k = `${pid}|${model}`;
+  if (model && !(k in s.efforts)) {
+    loadOnce(`effort:${k}`, async () => { s.efforts[k] = await api.get(`/api/providers/${pid}/efforts?model=${encodeURIComponent(model)}`); });
+  }
+  const e = s.efforts[k] || { rejected: [], map: {} };
+  const names = EFFORT_NAMES();
+  const options = EFFORTS().filter(o => !o.value || o.value === effort || !e.rejected.includes(o.value));
+  const mapped = effort && effort in e.map;
+  const hint = mapped ? (e.map[effort] ? t('Der Server kennt „{a}“ nicht – Zotivity schickt „{b}“.', { a: names[effort] || effort, b: names[e.map[effort]] || e.map[effort] })
+    : t('Der Server kennt „{a}“ nicht – Zotivity schickt keine Denktiefe.', { a: names[effort] || effort }))
+    : e.rejected.length ? t('Vom Server abgelehnt und darum nicht angeboten: {v}.', { v: e.rejected.map(v => names[v] || v).join(', ') }) : null;
+  return field(t('Denktiefe'), select({ value: effort, options, onChange }),
+    { hint, help: t('Wie gründlich das Modell vor der Antwort „nachdenkt“ (Claude: effort, OpenAI/DeepSeek/Mistral: reasoning, Gemini: thinking). Höher = besser bei schwierigen Fragen, aber langsamer und teurer.') });
+}
 // Zitierstile für Exporte: die in Zotero installierten (Ordner „styles“ des Zotero-Datenordners)
 const STYLE_PREFIX = 'http://www.zotero.org/styles/';
 const styleId = id => (!id ? STYLE_PREFIX + 'apa' : id.includes(':') ? id : STYLE_PREFIX + id);
@@ -85,7 +105,7 @@ function citationStyleCard() {
 
 function st() {
   return ui('settings', { tab: 'setup', keyProvider: null, keyDraft: '', models: {}, modelsLoading: {}, tests: {}, testing: {},
-    embModels: {}, embTesting: false, embTest: null, spaces: null, defaults: null, info: null, idxStats: null, update: null, checking: false, loads: {} });
+    embModels: {}, embTesting: false, embTest: null, spaces: null, defaults: null, info: null, idxStats: null, update: null, checking: false, loads: {}, efforts: {} });
 }
 
 const catalogOf = id => (state.catalog ? state.catalog.providers.find(p => p.id === id) : null) || { id, label: id, chat_models: [], embedding_models: [] };
@@ -227,8 +247,7 @@ function roleRow(role) {
           onChange: v => setLLM(isMain ? { model: v } : { helper_model: v }) })),
         s.modelsLoading[pid] ? spinner(14) : null),
       { hint: r ? (r.loaded ? t('{n} Modelle von {p} geladen', { n: r.models.length, p: t(p.label) }) : t('Vorschläge – mit gültigem Schlüssel wird die aktuelle Liste geladen')) : null }),
-      field(t('Denktiefe'), select({ value: effort, options: EFFORTS(), onChange: v => setLLM(isMain ? { effort: v } : { helper_effort: v }) }),
-        { help: t('Wie gründlich das Modell vor der Antwort „nachdenkt“ (Claude: effort, OpenAI/DeepSeek/Mistral: reasoning, Gemini: thinking). Höher = besser bei schwierigen Fragen, aber langsamer und teurer.') })),
+      effortField(pid, model, effort, v => setLLM(isMain ? { effort: v } : { helper_effort: v }))),
     priceRow(model),
     !providerReady(pid) && notice('warning', t('Für {p} ist kein API-Schlüssel gespeichert.', { p: t(p.label) }),
       h('div', { class: 'notice-actions' }, btn(t('Schlüssel eingeben'), { size: 'sm', onClick: () => { s.keyProvider = pid; update(); } })),

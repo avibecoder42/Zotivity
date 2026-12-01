@@ -31,13 +31,13 @@ ACCESS = {
 
 
 def _s(id, label, disciplines, access, note, terms="", boolean="ja", key=None, live=None, recommended=False,
-       languages=()):
+       languages=(), how=""):
     """``languages``: erfasst Literatur in diesen Sprachen (ausser Englisch), die in den englischsprachigen
     Fachdatenbanken meist fehlt (Forschungsberichte, Bücher, Zeitschriften) – wird vorgeschlagen, wenn eine davon zu den
     Sprachen der Literatur gehört."""
     return {"id": id, "label": label, "disciplines": disciplines, "access": access, "note": note, "terms": terms,
             "boolean": boolean, "key": key, "in_app": access == "live" if live is None else live,
-            "recommended": recommended, "languages": list(languages)}
+            "recommended": recommended, "languages": list(languages), "how": how}
 
 
 CATALOG = [
@@ -92,10 +92,19 @@ CATALOG = [
     _s("socabs", "Sociological Abstracts / Social Services Abstracts", ["social"], "export",
        "ProQuest, nur mit Lizenz; RIS-Import."),
     _s("fis", "FIS Bildung (Fachportal Pädagogik)", ["edu", "social"], "export",
-       "Deutschsprachige Bildungsforschung, auch Sozialpädagogik; keine API gefunden, RIS-Import.", languages=("de",)),
+       "Deutschsprachige Bildungsforschung, auch Sozialpädagogik; keine API gefunden, RIS-Import.",
+       "https://www.fachportal-paedagogik.de/", languages=("de",),
+       how="Auf fachportal-paedagogik.de in der Literatursuche suchen, die Treffer in die Merkliste legen und von dort im "
+           "Format RIS exportieren."),
     _s("ssoar", "SSOAR (Social Science Open Access Repository)", ["social", "edu", "psych"], "export",
        "Deutschsprachige Sozialwissenschaften, Open Access (GESIS), auch Forschungsberichte; Suche auf ssoar.info, "
-       "Treffer exportieren und als RIS importieren.", "https://www.ssoar.info/", languages=("de",)),
+       "Treffer exportieren und als RIS importieren.", "https://www.ssoar.info/", languages=("de",),
+       how="Auf ssoar.info suchen, die Treffer auswählen und als RIS exportieren."),
+    _s("pedocs", "peDOCS (Open Access Erziehungswissenschaft, DIPF)", ["edu", "social"], "export",
+       "Deutschsprachige Erziehungswissenschaft im Volltext, Open Access; auch über das Fachportal Pädagogik "
+       "durchsuchbar; RIS-Import.", "https://www.pedocs.de/", languages=("de",),
+       how="Auf pedocs.de suchen und die Treffer als RIS exportieren – oder gesammelt über die Merkliste des Fachportals "
+           "Pädagogik, das peDOCS mit durchsucht."),
     _s("philpapers", "PhilPapers", ["hum"], "license", "Schlüssel auf Antrag; strenge Bedingungen zur Weitergabe.",
        "https://philpapers.org/help/api/"),
     _s("philindex", "Philosopher's Index, MLA", ["hum"], "export", "EBSCO, nur mit Lizenz; RIS-Import."),

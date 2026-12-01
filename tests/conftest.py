@@ -48,6 +48,16 @@ def no_zotero_start_wait(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def forget_effort_levels():
+    """Abgelehnte Werte der Denktiefe (llm/efforts.py) gelten je Test, nicht über Tests hinweg."""
+    from zotivity.llm import efforts
+
+    efforts.reset()
+    yield
+    efforts.reset()
+
+
+@pytest.fixture(autouse=True)
 def memory_keyring(monkeypatch):
     """Nie den echten Schlüsselspeicher des Rechners anfassen."""
     backend = MemoryKeyring()

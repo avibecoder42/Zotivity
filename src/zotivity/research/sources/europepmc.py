@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 
 from ..http import Http
-from . import SearchResult
+from . import SearchResult, ISO639_2, language_codes
 from .pubmed import _lang
 
 BASE = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
@@ -22,6 +22,9 @@ def _with_limits(q: str, limits: dict | None) -> str:
     y1, y2 = limits.get("year_from"), limits.get("year_to")
     if y1 or y2:
         q = f"({q}) AND PUB_YEAR:[{y1 or 1800} TO {y2 or 3000}]"
+    langs = language_codes(limits)
+    if langs:
+        q = f"({q}) AND ({' OR '.join(f'LANG:{ISO639_2[c]}' for c in langs)})"
     return q
 
 

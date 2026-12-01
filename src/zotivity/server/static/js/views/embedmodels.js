@@ -691,7 +691,8 @@ function compareBody() {
         field(t('Bereich'), select({ value: c.scope, onChange: v => { c.scope = v; update(); }, options: [
           { value: 'project', label: project() ? t('Korpora des Projekts „{p}“', { p: project().name }) : t('Projekt') }, { value: 'all', label: t('ganze indexierte Bibliothek') }] }))),
       c.result && h('div', { class: 'stack-sm' },
-        h('div', { class: 'muted small' }, t('{n} Texte stehen in beiden Listen (A: {a}, B: {b} Texte).', { n: c.result.shared_docs, a: c.result.docs.a, b: c.result.docs.b })),
+        h('div', { class: 'muted small' }, c.result.shared_docs === 1 ? t('1 Text steht in beiden Listen (A: {a}, B: {b} Texte).', { a: c.result.docs.a, b: c.result.docs.b })
+          : t('{n} Texte stehen in beiden Listen (A: {a}, B: {b} Texte).', { n: c.result.shared_docs, a: c.result.docs.a, b: c.result.docs.b })),
         h('div', { class: 'cmp-grid' }, side(c.result.a), side(c.result.b)))]);
 }
 

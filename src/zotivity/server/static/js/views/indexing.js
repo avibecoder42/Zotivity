@@ -7,7 +7,7 @@ import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, card, notice, spinner, progress, progressRing, toggle, numberInput, field, badge, emptyState, select, textInput, paneProps, splitter } from '../ui/components.js';
-import { fmtInt, fmtNum, fmtDuration, fmtBytes, fmtDate, fmtAgo, plural, nTexts, nIndexed, embedHint, refreshHint, openHint } from '../core/util.js';
+import { fmtInt, fmtNum, fmtDuration, fmtBytes, fmtDate, fmtAgo, plural, nTexts, nTextsDat, nIndexed, embedHint, refreshHint, openHint } from '../core/util.js';
 import { navigate, viewHeader } from './shell.js';
 import { indexCorpus, retryCorpus } from './corpora.js';
 import { startEmbedding } from './embedmodels.js';
@@ -510,6 +510,14 @@ export function figuresCard() {
     const job = await run(() => api.post('/api/figures/describe', scope));
     if (job) follow(job);
   };
+  // Beschreibungen, die ohne Bild entstanden (nur aus Bildunterschrift und Text): mit Bild neu beschreiben lassen
+  const redescribe = async () => {
+    const m = cfg.model === 'main' ? t('Hauptmodell') : t('Hilfsmodell');
+    if (!await confirmDialog(t('Mit Bild neu beschreiben?'), t('{n} Abbildungen wurden ohne Bild beschrieben, nur aus Bildunterschrift und Text in der Grafik. Das {m} beschreibt sie jetzt mit dem Bild neu. Geschätzt rund {i} Input-Token und {o} Output-Token; bei kostenpflichtigen Modellen fallen Kosten an. Die bisherige Beschreibung bleibt, bis die neue da ist; nimmt das Modell kein Bild an, bleibt sie ganz.',
+      { n: fmtInt(f.without_image), m, i: fmtInt(f.redo_input_tokens), o: `${fmtInt(f.redo_output_tokens[0])}–${fmtInt(f.redo_output_tokens[1])}` }), { ok: t('Neu beschreiben'), ai: true })) return;
+    const job = await run(() => api.post('/api/figures/redescribe', scope));
+    if (job) follow(job);
+  };
   const busy = !!s.figJob || !!runningJob('index') || !!runningJob('figures');
   const paused = f && f.auto_paused_until && f.auto_paused_until * 1000 > Date.now();
   return card(t('Abbildungen'), 'file', h('div', { class: 'stack' },
@@ -527,10 +535,13 @@ export function figuresCard() {
       paused ? notice('warning', t('Automatisches Beschreiben pausiert bis {t}: Beim letzten Versuch gelang keine Beschreibung (Modell nicht erreichbar?). „Beschreiben“ von Hand hebt die Pause auf.', { t: fmtDate(f.auto_paused_until) })) : null) : null,
     cfg.enabled && corpora.length ? field(t('Bereich'), select({ value: s.figCorpus || '', label: t('Bereich für Zahlen und „Beschreiben“'), onChange: v => { s.figCorpus = v; reload(); },
       options: [{ value: '', label: t('Ganzer Index (alle Korpora)') }, ...corpora.map(c => ({ value: String(c.id), label: c.name }))] })) : null,
-    cfg.enabled && f && !f.error ? h('p', { class: 'small' }, t('{a} Abbildungen in {b} Texten gefunden, {c} beschrieben.', { a: fmtInt(f.figures), b: fmtInt(f.texts), c: fmtInt(f.described) })) : null,
+    cfg.enabled && f && !f.error ? h('p', { class: 'small' }, t('{a} Abbildungen in {b} gefunden, {c} beschrieben.', { a: fmtInt(f.figures), b: nTextsDat(f.texts), c: fmtInt(f.described) }),
+      f.without_image ? ` ${t('Davon {n} ohne Bild (nur aus Bildunterschrift und Text).', { n: fmtInt(f.without_image) })}` : '') : null,
     cfg.enabled ? h('div', { class: 'row wrap' },
       btn(t('In eingelesenen PDFs suchen'), { size: 'sm', icon: 'search', disabled: busy, why: t('Es läuft bereits ein Auftrag.'), onClick: scan }),
-      btn(f && f.open ? t('Beschreiben ({n} offen)', { n: fmtInt(f.open) }) : t('Beschreiben'), { size: 'sm', kind: 'ai', icon: 'ai', disabled: busy || !(f && f.open), why: busy ? t('Es läuft bereits ein Auftrag.') : t('Keine Abbildung offen.'), onClick: describe })) : null,
+      btn(f && f.open ? t('Beschreiben ({n} offen)', { n: fmtInt(f.open) }) : t('Beschreiben'), { size: 'sm', kind: 'ai', icon: 'ai', disabled: busy || !(f && f.open), why: busy ? t('Es läuft bereits ein Auftrag.') : t('Keine Abbildung offen.'), onClick: describe }),
+      f && f.without_image ? btn(t('Mit Bild neu beschreiben ({n})', { n: fmtInt(f.without_image) }), { size: 'sm', kind: 'ai', icon: 'refresh',
+        disabled: busy || !cfg.send_image, why: busy ? t('Es läuft bereits ein Auftrag.') : t('Zuerst „Bild mitschicken“ einschalten.'), onClick: redescribe }) : null) : null,
     cfg.enabled ? h('p', { class: 'muted small' }, t('Neu eingelesene PDFs werden beim Indexieren durchsucht; schon eingelesene mit „In eingelesenen PDFs suchen“ (liest nur, bettet den Text nicht neu ein). Die Suche gilt immer für den ganzen Index.')) : null));
 }
 

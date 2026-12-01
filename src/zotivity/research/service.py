@@ -15,12 +15,13 @@ from . import protocol
 from .errors import NotFound, ResearchError, SourceError, ZoteroWriteRefused
 from .fulltext_find import Finder, Target, find_and_attach, publisher
 from .http import Http
-from .pool import DEFAULT_PREFILTERS, evaluate, filter_pool, status_of, summarize, with_ids
+from .pool import (DEFAULT_PREFILTERS, balanced, evaluate, filter_pool, lang_matches, languages, status_of, summarize,
+                   with_ids)
 from .ports import KEY_NCBI, KEY_OPENALEX, KEY_SEMANTICSCHOLAR, KEY_ZOTERO_WEB, ChatModel, KeyStore, ZoteroPort
 from .querybuild import TRANSLATABLE, build_all, clean_terms, parse_pubmed
 from .querybuild import translate as translate_query_string
 from .records import dedup_keys, find_dois, norm_doi, same_work, zotero_record
-from .sources import LIVE_SOURCES, SOURCES, SearchResult, source_label
+from .sources import ISO639_2, LANGUAGE_LIMIT_SOURCES, LIVE_SOURCES, SOURCES, SearchResult, source_label
 from .sources import catalog
 from .sources import ris as ris_mod
 from .sources.arxiv import ArXiv
@@ -115,6 +116,7 @@ class ResearchService:
             "keys": keys,
             "email": bool(self.config.email),
             "folder_slots": list(FOLDER_SLOTS),
+            "language_limit_sources": list(LANGUAGE_LIMIT_SOURCES),
             "max_folders": export_mod.MAX_FOLDERS,
         }
 
@@ -335,6 +337,22 @@ class ResearchService:
         self.store.log(pid, "query_saved", name=name, source=source, version=q["version"])
         return q
 
+    def language_query(self, qid: int, lang: str = "de") -> dict:
+        """Zweite Anfrage mit derselben Suche, nur in einer Sprache (z. B. „nur Deutsch“): Bei abgeschnittenen Läufen
+        („200 von 20'838“) fallen sonst die wenigen deutschsprachigen Treffer weg. Name: ``<Name>_<Sprache>``."""
+        q = self.store.query(qid)
+        if q["source"] not in LANGUAGE_LIMIT_SOURCES:
+            raise ResearchError(f"{source_label(q['source'])} kennt keine Sprachgrenze.")
+        if lang not in ISO639_2:
+            raise ResearchError(f"Unbekannte Sprache: {lang}")
+        name = f"{q['name']}_{lang}"
+        limits = {**(q["limits"] or {}), "languages": [lang]}
+        existing = [x for x in self.store.queries(q["project_id"]) if x["name"] == name and x["source"] == q["source"]]
+        if existing and existing[0]["string"] == q["string"] and (existing[0]["limits"] or {}) == limits:
+            return existing[0]
+        return self.add_query(q["project_id"], name, q["source"], q["string"], limits,
+                              f"wie {q['name']} v{q['version']}, nur Sprache {lang}")
+
     def import_query_files(self, pid: int, files: list[dict], source: str = "pubmed",
                            limits: dict | None = None) -> list[dict]:
         """Suchstrings aus Textdateien (z. B. queries/cyberaggression/*.txt): Name = Dateiname ohne Endung."""
@@ -440,6 +458,7 @@ class ResearchService:
                 stats[f["id"]]["hidden"] = sum(1 for rec in records if evaluate([on], rec, reviews.get(rec["id"]))["hidden"])
         shown = filter_pool(items, **{k: v for k, v in filters.items() if v not in (None, "")})
         return {"items": shown, "total": len(items), "hidden": sum(1 for it in items if it["hidden_by"]),
+                "languages": languages(items),
                 "prefilters": [{**f, **stats.get(f["id"], {}), "count": stats.get(f["id"], {}).get("hidden", 0)}
                                for f in prefilters],
                 "queries": sorted({q for it in items for q in it["queries"]}),
@@ -630,10 +649,16 @@ class ResearchService:
         return {"papers": rows, "warnings": sum(1 for r in rows if r["warn"])}
 
     # ------------------------------------------------------------------------------------------ Screening
-    def queue(self, pid: int, status: str = "open") -> dict:
-        """status: open | maybe | include | exclude | all | borderline (Grenzfälle) | hidden (ausgeblendet)."""
+    def queue(self, pid: int, status: str = "open", lang: str = "") -> dict:
+        """status: open | maybe | include | exclude | all | borderline (Grenzfälle) | hidden (ausgeblendet).
+        lang: nur Treffer dieser Sprache(n) (``de``, ``de,en``, ``none`` = ohne Angabe). Die Treffer kommen nach Quellen
+        abwechselnd (``balanced``), damit nicht eine Quelle die ersten Tausend Karten füllt."""
         p = self.store.project(pid)
         items, _ = self._pool_items(pid, p)
+        all_visible = [it for it in items if not it["hidden_by"]]
+        langs = languages([it for it in all_visible if status_of(it) == "open"])
+        if lang:
+            items = [it for it in items if lang_matches(it, lang)]
         visible = [it for it in items if not it["hidden_by"]]
         if status == "hidden":
             shown = [it for it in items if it["hidden_by"]]
@@ -648,7 +673,11 @@ class ResearchService:
             shown = [it for it in visible if status_of(it) == status]
         else:
             shown = visible
-        return {"items": shown, "visible": len(visible),
+        if status != "borderline":
+            # abwechselnd in genau der Liste, die gezeigt wird – sonst rückten ausgeblendete oder schon entschiedene
+            # Treffer die übrigen einer Quelle nach hinten
+            shown = balanced(shown)
+        return {"items": shown, "visible": len(visible), "lang": lang, "languages": langs,
                 "counts": dict(Counter(status_of(it) for it in visible)),
                 "ai_counts": dict(Counter((it.get("ai") or {}).get("label") or "none" for it in visible
                                           if status_of(it) == "open")),
@@ -811,10 +840,13 @@ class ResearchService:
             visible = [it for it in visible if status_of(it) == "open"]
         return visible
 
-    def _ai_candidates(self, pid: int, scope: str, redo: str = "", since: str = "") -> list[dict]:
+    def _ai_candidates(self, pid: int, scope: str, redo: str = "", since: str = "", lang: str = "") -> list[dict]:
         """Noch nie gefragt; mit ``redo`` auch vor ``since`` Gefragte. Was im laufenden Durchgang schon gefragt wurde
-        (at >= since), kommt nicht noch einmal – so endet jeder Durchgang, auch bei ungültigen Antworten."""
+        (at >= since), kommt nicht noch einmal – so endet jeder Durchgang, auch bei ungültigen Antworten. Reihenfolge:
+        Quellen abwechselnd; lang: nur diese Sprache(n)."""
         items, _ = self._pool_items(pid)
+        if lang:
+            items = [it for it in items if lang_matches(it, lang)]
         asked = self.store.ai_suggestions(pid)
 
         def todo(it):
@@ -825,12 +857,17 @@ class ResearchService:
                 return False
             return redo == "all" or not a["label"]
 
-        return [it for it in self._ai_scope(items, scope) if todo(it)]
+        # abwechselnd erst unter den Treffern, die wirklich drankommen (ohne ausgeblendete und schon gefragte)
+        return balanced([it for it in self._ai_scope(items, scope) if todo(it)])
 
-    def ai_plan(self, pid: int) -> dict:
-        """Je Umfang: noch nicht gefragt (new), ohne gültige Antwort (failed), mit Vorschlag (done)."""
+    def ai_plan(self, pid: int, lang: str = "") -> dict:
+        """Je Umfang: noch nicht gefragt (new), ohne gültige Antwort (failed), mit Vorschlag (done). lang: nur diese
+        Sprache(n); ``languages``: die Sprachen der offenen Treffer (für die Auswahl)."""
         self.store.project(pid)
         items, _ = self._pool_items(pid)
+        langs = languages([it for it in self._ai_scope(items, "open")])
+        if lang:
+            items = [it for it in items if lang_matches(it, lang)]
         asked = self.store.ai_suggestions(pid)
 
         def kind(it):
@@ -846,11 +883,12 @@ class ResearchService:
                 tok[kind(it)] += ai_mod.item_tokens(it)
             scopes[scope] = {**{k: c[k] for k in ("new", "failed", "done")}, "tokens": {k: tok[k] for k in ("new", "failed", "done")}}
         p = self.store.project(pid)
-        return {"scopes": scopes, "batch": ai_mod.BATCH, "system_tokens": ai_mod.screening_system_tokens(p),
+        return {"scopes": scopes, "lang": lang, "languages": langs, "batch": ai_mod.BATCH,
+                "system_tokens": ai_mod.screening_system_tokens(p),
                 "out_per_record": ai_mod.OUT_PER_RECORD, **self.ai_status()}
 
     def ai_screen(self, pid: int, limit: int = ai_mod.BATCH, scope: str = "open", redo: str = "",
-                  since: str | None = None) -> dict:
+                  since: str | None = None, lang: str = "") -> dict:
         """Ein Stapel KI-Vorschläge. Die Oberfläche ruft wieder (mit dem zurückgegebenen ``since``), bis ``remaining``
         null ist."""
         chat = self._require_chat()
@@ -860,7 +898,7 @@ class ResearchService:
             raise ResearchError(f"Unbekannte Wiederholung: {redo}")
         since = since or now()
         p = self.store.project(pid)
-        todo = self._ai_candidates(pid, scope, redo, since)
+        todo = self._ai_candidates(pid, scope, redo, since, lang)
         batch = todo[:max(1, min(limit, 50))]
         if not batch:
             return {"processed": 0, "remaining": 0, "counts": {}, "since": since, **self.ai_status()}
@@ -874,7 +912,7 @@ class ResearchService:
         self.store.set_ai_suggestions(pid, rows, model)
         counts = dict(Counter(r["label"] or "keine Antwort" for r in rows))
         self.store.log(pid, "ai_screening", model=model, records=len(rows), counts=counts, used=spent)
-        remaining = len(self._ai_candidates(pid, scope, redo, since))
+        remaining = len(self._ai_candidates(pid, scope, redo, since, lang))
         return {"processed": len(rows), "remaining": remaining, "counts": counts, "since": since, "used": spent,
                 **self.ai_status()}
 

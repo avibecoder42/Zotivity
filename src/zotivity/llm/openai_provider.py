@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 import openai
 
+from zotivity.llm import efforts
 from zotivity.llm.base import ChatMessage, ChatModel, GenParams, LLMError, StreamEvent, Usage
 
 _LABELS = {"openai": "OpenAI", "deepseek": "DeepSeek", "mistral": "Mistral", "ollama": "Ollama", "openai_compatible": "Server"}
@@ -54,6 +55,8 @@ class OpenAIChat(ChatModel):
         self.client = openai.OpenAI(**kwargs)
         # Parameter, die das Modell nachweislich ablehnt, werden nicht erneut gesendet
         self._dropped: set[str] = set()
+        # Abgelehnte Werte der Denktiefe merkt sich efforts.py je Server und Modell (auch über einen Neustart)
+        self._effort_key = efforts.key(f"{provider}|{base_url or ''}", model)
         self._token_key = "max_completion_tokens" if provider == "openai" else "max_tokens"
 
     def _messages(self, system: str, messages: list[ChatMessage]) -> list[dict]:
@@ -91,7 +94,9 @@ class OpenAIChat(ChatModel):
                 effort = "xhigh"
             elif self.provider == "mistral":
                 effort = _mistral_effort(self.model, effort)
-            kw["reasoning_effort"] = effort
+            effort = efforts.choose(self._effort_key, effort)  # abgelehnter Wert: der nächste erlaubte
+            if effort:
+                kw["reasoning_effort"] = effort
         if params.json_mode and params.json_schema and self.provider in _SCHEMA_PROVIDERS:
             kw["response_format"] = {"type": "json_schema",
                                      "json_schema": {"name": "answer", "schema": params.json_schema, "strict": False}}
@@ -102,7 +107,7 @@ class OpenAIChat(ChatModel):
         return kw
 
     def _stream(self, system: str, messages: list[ChatMessage], params: GenParams) -> Iterator[StreamEvent]:
-        for attempt in range(4):
+        for attempt in range(6):
             kw = self._kwargs(system, messages, params)
             try:
                 stream = self.client.chat.completions.create(**kw)
@@ -114,12 +119,17 @@ class OpenAIChat(ChatModel):
                 # schon gestrichen hat – diese hier wurde noch mit ihm gebaut (sonst Fehler statt Wiederholung).
                 for param in ("temperature", "reasoning_effort", "response_format", "stream_options"):
                     if param in kw and param in msg:
+                        # Denktiefe: Liegt es am Wert („must be low, high, xhigh, max“), den nächsten erlaubten
+                        # nehmen; nur wenn der Server den Parameter gar nicht kennt, ihn weglassen
+                        if param == "reasoning_effort" and efforts.reject(self._effort_key, kw[param], msg):
+                            dropped = True
+                            continue
                         self._dropped.add(param)
                         dropped = True
                 if not dropped and self._token_key in msg:
                     self._token_key = "max_tokens" if self._token_key == "max_completion_tokens" else "max_completion_tokens"
                     dropped = True
-                if not dropped or attempt == 3:
+                if not dropped or attempt == 5:
                     raise self._error(e) from e
             except openai.APIError as e:
                 raise self._error(e) from e

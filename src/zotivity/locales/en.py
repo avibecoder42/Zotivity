@@ -155,6 +155,7 @@ MESSAGES: dict[str, str] = {
     "{n} Suchanfragen – Treffer je Dokument zählen …": "{n} search queries – counting hits per document …",
     "{a} von {b} geprüft": "{a} of {b} checked",
     "{a} Texte vorgeschlagen, {b} weitere zur Prüfung": "{a} texts suggested, {b} more to check",
+    "1 Text vorgeschlagen, {b} weitere zur Prüfung": "1 text suggested, {b} more to check",
     "{a} Blätter zu erstellen ({b} vorhanden)": "{a} sheets to create ({b} available)",
     "{a} Blätter erstellt, {b} Notizen in Zotero": "{a} sheets created, {b} notes in Zotero",
     "Gliederung aus {n} Auswertungsblättern …": "Outline from {n} evaluation sheets …",
@@ -264,6 +265,16 @@ MESSAGES: dict[str, str] = {
     "Beschreibe {n} von {m} offenen Abbildungen (eigener Auftrag)": "Describing {n} of {m} open figures (separate task)",
     "Abbildungen nicht automatisch beschrieben: {e}": "Figures not described automatically: {e}",
     "Abschnitte der Abbildungen werden nachgetragen ({n} Texte)": "Adding the missing figure passages ({n} texts)",
+    "Abschnitte der Abbildungen werden nachgetragen (1 Text)": "Adding the missing figure passages (1 text)",
+    "Abbildungen mit Bild neu beschreiben": "Re-describe figures with image",
+    "{s} kennt keine Sprachgrenze.": "{s} has no language limit.",
+    "Unbekannte Sprache: {l}": "Unknown language: {l}",
+    "„Bild mitschicken“ ist ausgeschaltet – ohne Bild gibt es nichts neu zu beschreiben.":
+        "“Send image” is turned off – without an image there is nothing to re-describe.",
+    "Keine Abbildung ist ohne Bild beschrieben.": "No figure was described without an image.",
+    "{msg}; {s} unverändert: Das Modell nimmt kein Bild an, oder die PDF fehlt":
+        "{msg}; {s} unchanged: the model does not accept images, or the PDF is missing",
+    "{msg}; {s} übersprungen": "{msg}; {s} skipped",
     "Ordner {n} gibt es nicht. Lege ihn zuerst unter „Ziel & Ordner“ an.":
         "Folder {n} does not exist. Create it first under “Target & folders”.",
     "Durchsuche den genannten Text …": "Searching the text you named …",

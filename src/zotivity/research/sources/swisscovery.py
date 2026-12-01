@@ -27,7 +27,7 @@ from collections.abc import Callable
 
 from ..errors import SourceError
 from ..http import Http
-from . import SearchResult
+from . import ISO639_2, SearchResult, language_codes
 from .pubmed import _lang
 
 API = "https://swisscovery.slsp.ch/view/sru/41SLSP_NETWORK"
@@ -65,14 +65,19 @@ class Swisscovery:
     def _plan(self, q: str, limits: dict | None = None) -> tuple[str, int, list, list[str]]:
         """(Abfrage beim Katalog, ihre Trefferzahl, nachträglich zu prüfende Bedingungen, Hinweise). Kurz
         zwischengespeichert: Zählen und gleich danach Suchen fragt die Blöcke nicht zweimal ab."""
-        years = _years(limits)
+        years = _years(limits) + _languages(limits)
         key = f"{q}|{' and '.join(years)}"
         hit = _PLANS.get(key)
         if hit and time.monotonic() - hit[0] < PLAN_TTL:
-            return hit[1]
-        plan = self._make_plan(q, years)  # (Abfragen, Trefferzahl, nachträglich zu prüfen, Hinweise)
-        _PLANS[key] = (time.monotonic(), plan)
-        return plan
+            plan = hit[1]
+        else:
+            plan = self._make_plan(q, years)  # (Abfragen, Trefferzahl, nachträglich zu prüfen, Hinweise)
+            _PLANS[key] = (time.monotonic(), plan)
+        extra = short_terms_note(q)
+        if len(language_codes(limits)) > 1:
+            extra.append("swisscovery: Mehrere Sprachen prüft die App nach dem Abruf (der Katalog wertet ODER vor "
+                         "einem Klammerblock falsch aus); die Trefferzahl ist eine Obergrenze.")
+        return (plan[0], plan[1], plan[2], plan[3] + extra) if extra else plan
 
     def _counts(self, queries: list[str]) -> list[int]:
         with ThreadPoolExecutor(max_workers=min(4, len(queries))) as pool:  # gleichzeitig zählen
@@ -147,11 +152,43 @@ class Swisscovery:
         if rest:  # die übrigen Blöcke und das NOT nachträglich
             records = [r for r in records if all(matches(c, r) for c in rest)]
             notes = notes + [f"Von {fetched} abgerufenen passen {len(records)} zu allen Blöcken."]
+        langs = language_codes(limits)
+        if len(langs) > 1:  # mehrere Sprachen: nachträglich (eine prüft schon der Katalog)
+            records = [r for r in records if r["lang"] in langs]
         y1, y2 = (limits or {}).get("year_from"), (limits or {}).get("year_to")
         if y1 or y2:  # zur Sicherheit auch nachträglich (Erscheinungsjahr laut Dublin Core)
             records = [r for r in records if not r["year"] or ((not y1 or r["year"] >= y1) and (not y2 or r["year"] <= y2))]
         warnings = notes + ([f"Bis zu {count} Treffer, abgerufen wurden {fetched} (ohne Doppelte)."] if count > fetched else [])
         return SearchResult(count, records[:n_max], warnings=warnings)
+
+
+def _languages(limits: dict | None) -> list[str]:
+    """Eine Sprache als Bedingung im Katalog (MARC-Code, z. B. ``alma.language=ger``); mehrere: siehe ``search``."""
+    langs = language_codes(limits)
+    return [f"alma.language={ISO639_2[langs[0]]}"] if len(langs) == 1 else []
+
+
+SHORT_TERM = 2  # Buchstaben
+
+
+def short_terms_note(q: str) -> list[str]:
+    """Hinweis auf sehr kurze Begriffe („AI“, „KI“): Der Katalog sucht sie in allen Feldern und findet sie auch als
+    Abkürzung in anderen Bedeutungen, in Signaturen und Codes – die Trefferzahl wird riesig, die Nachprüfung der übrigen
+    Blöcke verwirft dann den grössten Teil."""
+    try:
+        tree = parse_cql(q)
+    except ValueError:
+        return []
+    words = []
+    for t in _terms(tree):
+        for w in re.findall(r"[^\W\d_]+", str(t[2])):
+            if len(w) <= SHORT_TERM and w.upper() == w and w not in words:
+                words.append(w)
+    if not words:
+        return []
+    return [f"swisscovery: Sehr kurze Begriffe ({', '.join(words)}) treffen im ganzen Katalog sehr viel, auch andere "
+            "Bedeutungen. Besser ausschreiben (z. B. künstliche Intelligenz, artificial intelligence) oder nur im Titel "
+            "suchen (alma.title)."]
 
 
 def _years(limits: dict | None) -> list[str]:

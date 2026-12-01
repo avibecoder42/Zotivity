@@ -475,6 +475,19 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         return {"models": models, "loaded": bool(loaded), "default_main": info.default_main,
                 "default_helper": info.default_helper}
 
+    @app.get("/api/providers/{provider}/efforts")
+    def provider_efforts(provider: str, model: str = ""):
+        """Werte der Denktiefe, die der Server dieses Modells abgelehnt hat, und was Zotivity stattdessen schickt
+        (llm/efforts.py). Leer, solange nichts abgelehnt wurde."""
+        from zotivity.llm import base_url_for, efforts
+
+        if provider not in PROVIDERS:
+            raise HTTPException(404, "Unbekannter Anbieter")
+        k = efforts.key(f"{provider}|{base_url_for(provider, engine.settings.llm) or ''}", model)
+        known = efforts.info(k)
+        sent = {v: efforts.choose(k, v) for v in efforts.LEVELS}
+        return {**known, "map": {v: s for v, s in sent.items() if s != v}}
+
     @app.post("/api/providers/{provider}/test")
     def provider_test(provider: str, body: dict = Body(default={})):
         info = PROVIDERS.get(provider)
@@ -1827,6 +1840,20 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
                                                            limit=int(limit) if limit else None),
                           group="figures")
 
+    @app.post("/api/figures/redescribe")
+    def figures_redescribe(body: dict = Body(default={})):
+        """Abbildungen, deren Beschreibung ohne Bild entstand, mit Bild neu beschreiben ({corpus_id} oder ganzer Index)."""
+        from zotivity import figures as figures_mod
+
+        if not engine.settings.figures.send_image:
+            raise HTTPException(400, "„Bild mitschicken“ ist ausgeschaltet – ohne Bild gibt es nichts neu zu beschreiben.")
+        items = _figure_items(body.get("corpus_id"))
+        if not engine.store.figure_stats(items)["without_image"]:
+            raise HTTPException(400, "Keine Abbildung ist ohne Bild beschrieben.")
+        return job_or_409("figures", "Abbildungen mit Bild neu beschreiben",
+                          lambda job: figures_mod.describe(engine, job, items=items, redo_without_image=True),
+                          group="figures")
+
     # Sicherung in einen selbst gewählten Ordner (Einstellungen → Index): Index, Recherchen, Einstellungen, Zitierstile
     def _backup_status() -> dict:
         s = backup_mod.status(engine)
@@ -1961,7 +1988,17 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
 
     @app.get("/api/chats/{chat_id}")
     def chat_get(chat_id: int):
-        return {"messages": engine.store.chat_messages(chat_id)}
+        messages = engine.store.chat_messages(chat_id)
+        # „Noch nicht beschrieben“ gilt nur, solange die Abbildung offen ist: Wurde sie inzwischen beschrieben (Knopf,
+        # automatisch, in den Einstellungen), zeigt die gespeicherte Antwort den Hinweis nicht mehr
+        asked = {f.get("fkey") for m in messages for f in (m.get("meta") or {}).get("figures_open") or []}
+        if asked:
+            described = engine.store.described_figures(asked)
+            for m in messages:
+                meta = m.get("meta") or {}
+                if meta.get("figures_open"):
+                    meta["figures_open"] = [f for f in meta["figures_open"] if f.get("fkey") not in described]
+        return {"messages": messages}
 
     @app.delete("/api/chats/{chat_id}")
     def chat_delete(chat_id: int):

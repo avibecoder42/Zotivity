@@ -4,6 +4,24 @@ taugt und was sie erlaubt, steht im Katalog (``catalog.py``)."""
 
 from __future__ import annotations
 
+# Sprachgrenze einer Suchanfrage (``limits["languages"]``, ISO 639-1): so heissen die Sprachen in den Datenbanken.
+# OpenAlex nimmt die Codes selbst; PubMed die englischen Namen ([la]); Europe PMC und swisscovery (MARC) Codes mit drei
+# Buchstaben.
+LANGUAGE_LIMIT_SOURCES = ("openalex", "pubmed", "europepmc", "swisscovery")
+PUBMED_LANGUAGES = {"de": "german", "en": "english", "fr": "french", "it": "italian", "es": "spanish",
+                    "pt": "portuguese", "nl": "dutch"}
+ISO639_2 = {"de": "ger", "en": "eng", "fr": "fre", "it": "ita", "es": "spa", "pt": "por", "nl": "dut"}
+
+
+def language_codes(limits: dict | None) -> list[str]:
+    """Gewählte Sprachen einer Suchanfrage, nur bekannte Codes, ohne Doppelte."""
+    out = []
+    for code in (limits or {}).get("languages") or []:
+        code = str(code).strip().lower()
+        if code in ISO639_2 and code not in out:
+            out.append(code)
+    return out
+
 from dataclasses import dataclass, field
 
 SOURCES = {
@@ -25,6 +43,7 @@ SOURCES = {
     "socabs": "Sociological Abstracts",
     "fis": "FIS Bildung",
     "ssoar": "SSOAR",
+    "pedocs": "peDOCS",
     "ris": "RIS-Import",
 }
 # mit Trefferzahl-Vorschau und direkter Suche

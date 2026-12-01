@@ -3,7 +3,7 @@
 import { h } from '../../core/vdom.js';
 import { state, update, ui, run, toast } from '../../core/store.js';
 import * as api from '../../core/api.js';
-import { t } from '../../core/i18n.js';
+import { t, language } from '../../core/i18n.js';
 import { fmtInt } from '../../core/util.js';
 import { badge, btn, notice, paneProps, splitter } from '../../ui/components.js';
 
@@ -20,6 +20,7 @@ const SERVER_TEXTS = [
   [/^(.+): Platzhalter \(\*\) hier nicht möglich – entfernt; Wortformen ggf\. ausschreiben\.$/, a => t('{a}: Platzhalter (*) hier nicht möglich – entfernt; Wortformen ggf. ausschreiben.', { a })],
   [/^Platzhalter entfernt \((.*)\)\. OpenAlex sucht mit Wortstämmen; Wortformen wie „teenagers“ zu „teen\*“ ggf\. ergänzen\.$/, a => t('Platzhalter entfernt ({a}). OpenAlex sucht mit Wortstämmen; Wortformen wie „teenagers“ zu „teen*“ ggf. ergänzen.', { a })],
   [/^Feldkürzel (.+) kennt die Übersetzung nicht \(nur Titel, Titel\/Abstract und MeSH\)\. Die Begriffe davor .*$/, a => t('Feldkürzel {a} kennt die Übersetzung nicht (nur Titel, Titel/Abstract und MeSH). Die Begriffe davor werden als Freitext gesucht und engen die Suche falsch ein – bitte aus dem Suchstring entfernen und Sprache, Jahr oder Publikationstyp über die Einschränkungen der Suche setzen.', { a })],
+  [/^swisscovery: Sehr kurze Begriffe \((.+?)\) treffen im ganzen Katalog/, a => t('swisscovery: Sehr kurze Begriffe ({a}) treffen im ganzen Katalog sehr viel, auch andere Bedeutungen. Besser ausschreiben (z. B. künstliche Intelligenz, artificial intelligence) oder nur im Titel suchen (alma.title).', { a })],
   [/^(\S+) Treffer, geholt wurden die (\S+) relevantesten\.$/, (a, b) => t('{a} Treffer, geholt wurden die {b} relevantesten.', { a, b })],
   [/^PubMed liefert über die API höchstens (\S+) Datensätze – Suche eingrenzen\.$/, a => t('PubMed liefert über die API höchstens {a} Datensätze – Suche eingrenzen.', { a })],
   [/^swisscovery wertet mehrere Klammerblöcke nicht richtig aus: abgefragt wird der engste Block \((\S+) Treffer\); die übrigen prüft die App nach dem Abruf\. Die Trefferzahl ist eine Obergrenze\.$/, a => t('swisscovery wertet mehrere Klammerblöcke nicht richtig aus: abgefragt wird der engste Block ({a} Treffer); die übrigen prüft die App nach dem Abruf. Die Trefferzahl ist eine Obergrenze.', { a })],
@@ -365,6 +366,23 @@ export function aiEstimate(kind, body = {}, key = '') {
   return slot.value;
 }
 
+// Sprache eines Treffers mit Namen („de“ → „Deutsch“); „none“ = ohne Angabe
+export function langName(code) {
+  if (!code || code === 'none') return t('unbekannt');
+  try {
+    const name = new Intl.DisplayNames([language() === 'de' ? 'de' : 'en'], { type: 'language' }).of(code);
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : code;
+  } catch { return code; }
+}
+
+// Auswahl „Sprache“ mit Anzahl (Pool, Screening, KI-Lauf): languages = [{ code, count }] vom Dienst
+export function langOptions(languages, current, allLabel = t('alle Sprachen')) {
+  const list = languages || [];
+  const opts = [{ value: '', label: allLabel }, ...list.map(x => ({ value: x.code, label: `${langName(x.code)} (${fmtInt(x.count)})` }))];
+  if (current && !list.some(x => x.code === current)) opts.push({ value: current, label: `${langName(current)} (0)` });
+  return opts;
+}
+
 export const sourceBadges = sources => h('span', { class: 'rs-sources' }, (sources || []).map(s => h('span', { key: s, class: `rs-src rs-src-${s}` }, sourceLabel(s))));
 
 export function limitsText(limits) {
@@ -372,6 +390,7 @@ export function limitsText(limits) {
   const p = [];
   if (limits.year_from || limits.year_to) p.push(`${limits.year_from || '…'}–${limits.year_to || '…'}`);
   if (limits.types && limits.types.length) p.push(limits.types.join('|'));
+  if (limits.languages && limits.languages.length) p.push(limits.languages.map(langName).join('|'));
   if (limits.max) p.push(t('max. {n}', { n: limits.max }));
   return p.join(' · ');
 }

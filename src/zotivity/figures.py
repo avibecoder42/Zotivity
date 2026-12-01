@@ -113,9 +113,14 @@ def estimate(engine, items: set[tuple[str, str]] | None = None) -> dict:
     with_image = engine.settings.figures.send_image
     per_in = INPUT_TOKENS + (IMAGE_TOKENS if with_image else 0)
     n = len(todo)
-    # figures: alle gefundenen, described: davon beschrieben, open: noch zu beschreiben (für die Schätzung)
-    return {**engine.store.figure_stats(items), "open": n, "input_tokens": n * per_in,
-            "output_tokens": [n * OUTPUT_TOKENS[0], n * OUTPUT_TOKENS[1]], "with_image": with_image}
+    stats = engine.store.figure_stats(items)
+    redo = stats["without_image"]
+    # figures: alle gefundenen, described: davon beschrieben, without_image: davon ohne Bild, open: noch zu beschreiben
+    # (für die Schätzung); redo_*: „Mit Bild neu beschreiben“
+    return {**stats, "open": n, "input_tokens": n * per_in,
+            "output_tokens": [n * OUTPUT_TOKENS[0], n * OUTPUT_TOKENS[1]], "with_image": with_image,
+            "redo_input_tokens": redo * (INPUT_TOKENS + IMAGE_TOKENS),
+            "redo_output_tokens": [redo * OUTPUT_TOKENS[0], redo * OUTPUT_TOKENS[1]]}
 
 
 def _no_images_key(model) -> str:
@@ -148,11 +153,16 @@ def missing_chunks(store) -> dict[tuple[str, str], str]:
 
 
 def describe(engine, job, items: set[tuple[str, str]] | None = None, limit: int | None = None,
-             fkeys: set[str] | None = None) -> dict:
+             fkeys: set[str] | None = None, redo_without_image: bool = False) -> dict:
     """Abbildungen ohne Beschreibung beschreiben lassen; die Abschnitte eines Anhangs werden geschrieben und
     eingebettet, sobald seine Abbildungen fertig sind (ein abgebrochener Auftrag verliert so wenig; fehlende Abschnitte
     trägt der nächste Auftrag nach). items: nur diese Einträge (z. B. ein Korpus), fkeys: nur diese Abbildungen (Knopf
-    unter „Fragen“), limit: höchstens so viele (Abbildungen mit Bildunterschrift zuerst)."""
+    unter „Fragen“), limit: höchstens so viele (Abbildungen mit Bildunterschrift zuerst).
+
+    redo_without_image („Mit Bild neu beschreiben“): statt der offenen die Abbildungen, deren Beschreibung ohne Bild
+    entstand. Die alte Beschreibung bleibt, bis die neue da ist; versteht das Modell kein Bild, bleibt sie ganz (eine
+    zweite Beschreibung ohne Bild kostete nur). Der Merker „versteht keine Bilder“ gilt hier nicht – der Auftrag ist
+    ja der ausdrückliche Wunsch, es mit Bild zu versuchen."""
     from zotivity.extract.pdf import FIGURE_MARGIN, render_page_png
     from zotivity.rag.sources import author_year
 
@@ -161,7 +171,7 @@ def describe(engine, job, items: set[tuple[str, str]] | None = None, limit: int 
         with store.write() as con:
             con.execute("DELETE FROM meta WHERE key LIKE 'figures_no_images:%'")
         store.set_meta(_NO_IMAGES_RESET, "1")
-    todo = store.figures_to_describe(items)
+    todo = store.figures_without_image(items) if redo_without_image else store.figures_to_describe(items)
     if fkeys is not None:
         todo = [f for f in todo if f["fkey"] in fkeys]
     if limit and len(todo) > limit:
@@ -172,14 +182,20 @@ def describe(engine, job, items: set[tuple[str, str]] | None = None, limit: int 
         to_refresh = {k: v for k, v in missing_chunks(store).items() if items is None or (k[0], v) in items}
     remaining = Counter((f["lib"], f["att_key"]) for f in todo)
     model, effort = _model(engine, job)
-    send_image = engine.settings.figures.send_image and store.get_meta(_no_images_key(model)) != "1"
-    job.update(phase="Abbildungen beschreiben", total=len(todo), done=0,
-               message=f"{len(todo)} Abbildungen mit {model.label}")
-    result = {"described": 0, "errors": 0, "with_image": 0, "chunks": 0}
+    if redo_without_image:
+        if not engine.settings.figures.send_image:
+            raise ValueError("„Bild mitschicken“ ist ausgeschaltet – ohne Bild gibt es nichts neu zu beschreiben.")
+        send_image = True
+    else:
+        send_image = engine.settings.figures.send_image and store.get_meta(_no_images_key(model)) != "1"
+    job.update(phase="Abbildungen mit Bild neu beschreiben" if redo_without_image else "Abbildungen beschreiben",
+               total=len(todo), done=0, message=f"{len(todo)} Abbildungen mit {model.label}")
+    result = {"described": 0, "errors": 0, "with_image": 0, "chunks": 0, "skipped": 0}
     items_meta = store.items({(f["lib"], f["item_key"]) for f in todo})
     state = {"images": send_image}
 
-    def one(f: dict) -> tuple[dict, str, bool]:
+    def one(f: dict) -> tuple[dict, str | None, bool]:
+        """Rückgabe (Abbildung, Beschreibung, mit Bild); Beschreibung None: übersprungen (Neubeschreiben ohne Bild)."""
         job.check()
         item = items_meta.get((f["lib"], f["item_key"])) or {}
         images: list[bytes] = []
@@ -191,6 +207,8 @@ def describe(engine, job, items: set[tuple[str, str]] | None = None, limit: int 
                                           clip=(x0 - m, y0 - m, x1 + m, y1 + m))]
             except Exception as e:  # noqa: BLE001 - dann ohne Bild
                 log.info("Abbildung nicht gerendert: %s", e)
+        if redo_without_image and not images:
+            return f, None, False  # ohne Bild bliebe es dieselbe Art Beschreibung: die vorhandene behalten
         prompt = PROMPT.format(
             page=f["page"] + 1, title=item.get("title", ""), citation=author_year(item) if item else "",
             caption=f.get("caption") or "(keine)", inner=f.get("text") or "(keiner)",
@@ -212,6 +230,8 @@ def describe(engine, job, items: set[tuple[str, str]] | None = None, limit: int 
             log.info("Abbildung ohne Bild beschrieben (%s)", e)
             state["images"] = False
             store.set_meta(_no_images_key(model), "1")
+            if redo_without_image:
+                return f, None, False
             images = []
             prompt = prompt.replace("Das Bild der Abbildung ist beigefügt. ",
                                     "Es liegt kein Bild vor; stütze dich nur auf Bildunterschrift und Texte. ")
@@ -248,11 +268,15 @@ def describe(engine, job, items: set[tuple[str, str]] | None = None, limit: int 
             key = (fig["lib"], fig["att_key"])
             try:
                 f, text, with_image = fut.result()
-                store.set_figure_description(f["fkey"], text, model.label, with_image)
-                result["described"] += 1
-                result["with_image"] += int(with_image)
-                to_refresh[key] = f["item_key"]
-                job.step(1, f"S. {f['page'] + 1}: {(f.get('caption') or '')[:80]}")
+                if text is None:  # Neubeschreiben, aber kein Bild möglich: alte Beschreibung bleibt
+                    result["skipped"] += 1
+                    job.step()
+                else:
+                    store.set_figure_description(f["fkey"], text, model.label, with_image)
+                    result["described"] += 1
+                    result["with_image"] += int(with_image)
+                    to_refresh[key] = f["item_key"]
+                    job.step(1, f"S. {f['page'] + 1}: {(f.get('caption') or '')[:80]}")
             except Exception as e:  # noqa: BLE001
                 if job.cancelled:
                     break
@@ -274,11 +298,16 @@ def describe(engine, job, items: set[tuple[str, str]] | None = None, limit: int 
         write_chunks(wait=True)  # was unterwegs wegen einer laufenden Indexierung warten musste
     if result["described"]:  # das Modell antwortet wieder: automatisches Beschreiben nicht mehr pausieren
         store.set_meta("figures_auto_pause_until", "0")
-    job.counters.update(described=result["described"], errors=result["errors"], todo=len(todo))  # für die Oberfläche
+    job.counters.update(described=result["described"], errors=result["errors"], todo=len(todo),
+                        skipped=result["skipped"])  # für die Oberfläche
     job.check()
-    job.update(phase="Fertig", message=f"{result['described']} Abbildungen beschrieben"
-               + (f", {result['with_image']} mit Bild" if result["with_image"] else ", ohne Bild")
-               + (f", {result['errors']} Fehler" if result["errors"] else ""))
+    msg = (f"{result['described']} Abbildungen beschrieben"
+           + (f", {result['with_image']} mit Bild" if result["with_image"] else ", ohne Bild")
+           + (f", {result['errors']} Fehler" if result["errors"] else ""))
+    if result["skipped"]:
+        msg += (f"; {result['skipped']} unverändert: Das Modell nimmt kein Bild an, oder die PDF fehlt"
+                if redo_without_image else f"; {result['skipped']} übersprungen")
+    job.update(phase="Fertig", message=msg)
     return result
 
 
@@ -310,7 +339,8 @@ def start_auto(engine, note=None) -> bool:
         except RuntimeError:
             return False
         if note:
-            note(f"Abschnitte der Abbildungen werden nachgetragen ({len(repair)} Texte)")
+            note("Abschnitte der Abbildungen werden nachgetragen (1 Text)" if len(repair) == 1
+                 else f"Abschnitte der Abbildungen werden nachgetragen ({len(repair)} Texte)")
         return True
     from zotivity.rag.chat import missing_key_message
 

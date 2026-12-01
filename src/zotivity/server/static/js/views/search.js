@@ -12,7 +12,7 @@ import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, notice, spinner, field, textInput, numberInput, checkbox, select, multiSelect, badge, emptyState, openMenu, combo, segmented, paneProps, splitter } from '../ui/components.js';
-import { fmtInt, fmtAgo, esc, copyToClipboard } from '../core/util.js';
+import { fmtInt, fmtAgo, esc, copyToClipboard, nTextsDat } from '../core/util.js';
 import { itemTypeLabel } from '../core/zotero.js';
 import { navigate, viewHeader } from './shell.js';
 
@@ -685,7 +685,7 @@ function resultsList() {
       checkbox({ checked: on > 0 && on === list.length, indeterminate: on > 0 && on < list.length, title: t('Alle angezeigten auswählen (Strg+A)'),
         onChange: v => { list.forEach(x => pick(x, v)); s.lastIdx = null; update(); } }),
       s.showPicked ? h('b', null, t('Auswahl: {n} Einträge', { n: fmtInt(list.length) })) : h('b', null, t('{n} Treffer', { n: fmtInt(s.total) })),
-      !s.showPicked && s.fulltextDocs != null ? h('span', { class: 'muted small' }, t('Volltext in {n} Texten gefunden', { n: fmtInt(s.fulltextDocs) })) : null,
+      !s.showPicked && s.fulltextDocs != null ? h('span', { class: 'muted small' }, t('Volltext in {n} gefunden', { n: nTextsDat(s.fulltextDocs) })) : null,
       h('span', { class: 'spacer' }),
       s.showPicked ? null : h('div', { class: 'sort-select' }, select({ value: s.query.sort, label: t('Sortierung'), onChange: v => { s.query.sort = v; doSearch(0); }, options: [
         { value: 'relevance', label: t('Relevanz') }, { value: 'year_desc', label: t('Jahr, neueste zuerst') }, { value: 'year_asc', label: t('Jahr, älteste zuerst') },

@@ -137,6 +137,17 @@ def test_rejected_parameter_dropped_by_a_parallel_request_is_still_retried():
     assert "reasoning_effort" in calls[0] and "reasoning_effort" not in calls[1]
 
 
+@pytest.fixture
+def client_app(zengine, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from zotivity.server.app import create_app
+
+    monkeypatch.setattr("zotivity.server.app.ollama_available", lambda url: False)
+    with TestClient(create_app(zengine)) as c:
+        yield c, zengine
+
+
 def sse(*chunks):
     lines = []
     for c in chunks:
@@ -196,3 +207,73 @@ def test_other_rejection_is_reported():
 
 def test_stop_at_the_model_limit_counts_as_truncated():
     assert truncation("model_length") == "length"
+
+
+def server(*outcomes, model="fh-model"):
+    chat = OpenAIChat(model, None, provider="openai_compatible", base_url="https://fh.example/v1")
+    chat.client = NS(chat=NS(completions=FakeCompletions(*outcomes)))
+    return chat
+
+
+def bad_request(text):
+    response = httpx.Response(400, request=httpx.Request("POST", "https://fh.example/v1/chat/completions"))
+    return openai.BadRequestError(text, response=response, body=None)
+
+
+def test_rejected_effort_value_maps_to_the_next_allowed_and_is_remembered():
+    """Der FH-Server lehnt «medium» ab (erlaubt: low, high, xhigh, max). Statt die Denktiefe ganz wegzulassen, schickt
+    Zotivity den nächsten erlaubten Wert und merkt es sich je Server und Modell – auch für neue Verbindungen."""
+    from zotivity.llm import efforts
+
+    saved = []
+    efforts.configure(lambda: None, saved.append)
+    chat = server(bad_request("reasoning_effort must be low, high, xhigh, max"), [chunk("Antwort", "stop")])
+    assert chat.complete("", [ChatMessage("user", "Frage")], GenParams(effort="medium")).text == "Antwort"
+    calls = chat.client.chat.completions.calls
+    assert [c.get("reasoning_effort") for c in calls] == ["medium", "high"]
+    assert "reasoning_effort" not in chat._dropped and saved  # gemerkt und gespeichert
+
+    again = server([chunk("Zweite", "stop")])  # neue Verbindung (jeder Auftrag baut eine)
+    again.complete("", [ChatMessage("user", "Frage")], GenParams(effort="medium"))
+    assert again.client.chat.completions.calls[0]["reasoning_effort"] == "high"
+    k = again._effort_key
+    assert efforts.info(k) == {"rejected": ["medium"], "allowed": ["low", "high", "xhigh", "max"]}
+    assert efforts.choose(k, "minimal") == "low" and efforts.choose(k, "max") == "max"
+    # nach einem Neustart: aus dem Index geladen
+    efforts.configure(lambda: saved[-1], saved.append)
+    assert efforts.choose(k, "medium") == "high"
+
+
+def test_effort_without_list_tries_neighbours_and_unknown_parameter_is_dropped():
+    # Meldung nennt nur den abgelehnten Wert: den nächsthöheren versuchen
+    chat = server(bad_request("Invalid value 'medium' for reasoning_effort"),
+                  bad_request("Invalid value 'high' for reasoning_effort"), [chunk("Antwort", "stop")], model="m2")
+    chat.complete("", [ChatMessage("user", "Frage")], GenParams(effort="medium"))
+    assert [c.get("reasoning_effort") for c in chat.client.chat.completions.calls] == ["medium", "high", "xhigh"]
+    # Server kennt den Parameter gar nicht: weglassen wie bisher
+    chat = server(bad_request("Unrecognized request argument supplied: reasoning_effort"), [chunk("Antwort", "stop")],
+                  model="m3")
+    chat.complete("", [ChatMessage("user", "Frage")], GenParams(effort="high"))
+    assert "reasoning_effort" not in chat.client.chat.completions.calls[1] and "reasoning_effort" in chat._dropped
+
+
+def test_effort_levels_named_in_a_message():
+    from zotivity.llm.efforts import named_levels
+
+    assert named_levels("reasoning_effort must be low, high, xhigh, max") == ["low", "high", "xhigh", "max"]
+    assert named_levels("max_tokens too large for model-xhigh") == []
+    assert named_levels("Extra inputs are not permitted: reasoning_effort") == []
+
+
+def test_settings_show_rejected_effort_values(client_app):
+    from zotivity.llm import efforts
+
+    c, engine = client_app
+    engine.settings_store.update({"llm": {"base_urls": {"openai_compatible": "https://fh.example/v1"}}})
+    empty = c.get("/api/providers/openai_compatible/efforts?model=fh-model").json()
+    assert empty == {"rejected": [], "allowed": None, "map": {}}
+    efforts.reject(efforts.key("openai_compatible|https://fh.example/v1", "fh-model"), "medium",
+                   "reasoning_effort must be low, high, xhigh, max")
+    r = c.get("/api/providers/openai_compatible/efforts?model=fh-model").json()
+    assert r["rejected"] == ["medium"] and r["map"] == {"minimal": "low", "medium": "high"}
+    assert engine.store.get_meta("effort_levels")  # im Index gemerkt

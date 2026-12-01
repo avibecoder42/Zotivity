@@ -43,6 +43,11 @@ class Engine:
         self._vindex: VectorIndex | None = None
         self._space: str | None = None
         self.settings_store.on_change(self._on_settings_change)
+        # Werte der Denktiefe, die ein Server abgelehnt hat (llm/efforts.py): im Index gemerkt, gelten nach Neustart
+        from zotivity.llm import efforts
+
+        efforts.configure(lambda: self.store.get_meta("effort_levels"),
+                          lambda raw: self.store.set_meta("effort_levels", raw))
         i18n.set_language(self.settings_store.get().language)
         self.ensure_project()
 

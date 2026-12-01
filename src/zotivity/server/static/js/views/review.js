@@ -292,7 +292,7 @@ function step1(r, job) {
         h('span', { class: 'query-num' }, i + 1),
         textInput({ value: text, label: t('Suchanfrage {n}', { n: i + 1 }), disabled: confirmed, onInput: v => { q[i] = v; dirty(); }, onChange: () => update() }),
         x ? h('span', { class: ['query-stat', x.docs === 0 && 'zero'], title: t('{d} der vorgeschlagenen Texte gefunden, {u} davon nur durch diese Anfrage', { d: x.docs, u: x.unique }) },
-          t('{n} Texte', { n: x.docs }), x.unique ? h('b', null, ` · ${t('{n} nur hier', { n: x.unique })}`) : null)
+          nTexts(x.docs), x.unique ? h('b', null, ` · ${t('{n} nur hier', { n: x.unique })}`) : null)
           : searched ? h('span', { class: 'query-stat new', title: t('Noch nicht gesucht') }, t('neu')) : null,
         !confirmed && iconBtn('x', t('Anfrage entfernen'), () => { q.splice(i, 1); dirty(); update(); }));
     })) : job ? null : h('p', { class: 'muted' }, t('Noch keine Suchanfragen.')),
@@ -312,7 +312,7 @@ function step2(r, job) {
   const included = docs.filter(d => d.included).length;
   const confirmed = reachedOf(r) > 2;
   const actions = confirmed ? [nextBtn(3, t('Weiter: Auswerten'))]
-    : [btn(t('Auswahl bestätigen ({n} Texte)', { n: included }), { kind: 'primary', icon: 'check', disabled: !included || !!job, why: t('Mindestens einen Text auswählen.'),
+    : [btn(included === 1 ? t('Auswahl bestätigen (1 Text)') : t('Auswahl bestätigen ({n} Texte)', { n: included }), { kind: 'primary', icon: 'check', disabled: !included || !!job, why: t('Mindestens einen Text auswählen.'),
       onClick: async () => { await run(() => api.post(`/api/reviews/${r.id}/confirm`)); st().tab = 3; openReview(r.id, { keepTab: true }); } })];
   if (!docs.length) return { actions, body: job ? null : notice('info', t('Noch keine Texte gefunden – in Schritt 1 die Suche starten.')) };
   const counts = { all: docs.length };
@@ -334,9 +334,9 @@ function step2(r, job) {
         { value: 'exclude', label: t('Ausgeschlossen'), badge: counts.exclude || 0 }] }),
       h('div', { class: 'spacer' }),
       btn(r.state.collection_key ? t('Sammlung aktualisieren') : t('Als Zotero-Sammlung'), { size: 'sm', icon: 'folder',
-        onClick: async () => { const x = await run(() => api.post(`/api/reviews/${r.id}/collection/export`)); toast(t('{n} Texte in der Zotero-Sammlung „Zotivity – {title}“', { n: x.added, title: r.title }), 'success'); openReview(r.id, { keepTab: true }); } }),
+        onClick: async () => { const x = await run(() => api.post(`/api/reviews/${r.id}/collection/export`)); toast(x.added === 1 ? t('1 Text in der Zotero-Sammlung „Zotivity – {title}“', { title: r.title }) : t('{n} Texte in der Zotero-Sammlung „Zotivity – {title}“', { n: x.added, title: r.title }), 'success'); openReview(r.id, { keepTab: true }); } }),
       r.state.collection_key && btn(t('Aus Sammlung übernehmen'), { size: 'sm', icon: 'download',
-        onClick: async () => { const x = await run(() => api.post(`/api/reviews/${r.id}/collection/import`)); toast(t('{a} Texte ausgewählt, davon {b} in Zotero ergänzt', { a: x.included, b: x.added }), 'success'); openReview(r.id, { keepTab: true }); } })),
+        onClick: async () => { const x = await run(() => api.post(`/api/reviews/${r.id}/collection/import`)); toast(x.included === 1 ? t('1 Text ausgewählt, davon {b} in Zotero ergänzt', { b: x.added }) : t('{a} Texte ausgewählt, davon {b} in Zotero ergänzt', { a: x.included, b: x.added }), 'success'); openReview(r.id, { keepTab: true }); } })),
     h('div', { class: 'doc-list' }, shown.length ? shown.map(d => {
       const [label, kind] = decisions[d.decision] || [d.decision, 'neutral'];
       return h('div', { key: d.lib + d.item_key, class: ['doc-row', d.included && 'selected'] },

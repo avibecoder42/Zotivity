@@ -188,7 +188,8 @@ function nextStep(st) {
     action = [btn(t('Zur Recherche'), { size: 'sm', onClick: () => navigate('research') }), btn(t('Zu den Korpora'), { size: 'sm', onClick: () => navigate('corpora') })];
   } else if (!corpora.length) {
     const chosen = research.reduce((a, r) => a + ((r.summary || {}).included || 0), 0);
-    text = chosen ? t('Die Recherche hat {n} Texte ausgewählt. Nach der Übergabe an Zotero lässt sich ihre Sammlung als Wissenskorpus aufnehmen.', { n: fmtInt(chosen) })
+    text = chosen === 1 ? t('Die Recherche hat 1 Text ausgewählt. Nach der Übergabe an Zotero lässt sich ihre Sammlung als Wissenskorpus aufnehmen.')
+      : chosen ? t('Die Recherche hat {n} Texte ausgewählt. Nach der Übergabe an Zotero lässt sich ihre Sammlung als Wissenskorpus aufnehmen.', { n: fmtInt(chosen) })
       : t('Die Recherche läuft. Sobald Texte in Zotero liegen, lassen sie sich als Wissenskorpus aufnehmen.');
     action = chosen ? btn(t('Zu den Korpora'), { size: 'sm', onClick: () => navigate('corpora') }) : btn(t('Zur Recherche'), { size: 'sm', onClick: () => navigate('research') });
   } else if (unsynced.length) {
@@ -196,7 +197,8 @@ function nextStep(st) {
     text = t('Zuerst {libs} mit Zotero abgleichen – erst danach kennt Zotivity die Texte der Korpora.', { libs: libNames(unsynced) })
       + (status && !status.zotero.local_api ? ` ${t('Dafür muss Zotero laufen.')}` : '');
   } else if (open > 0) {
-    text = status && !status.zotero.local_api ? t('{n} Texte warten aufs Indexieren. Dafür muss Zotero laufen.', { n: fmtInt(open) }) : t('{n} Texte warten aufs Indexieren.', { n: fmtInt(open) });
+    const waiting = open === 1 ? t('1 Text wartet aufs Indexieren.') : t('{n} Texte warten aufs Indexieren.', { n: fmtInt(open) });
+    text = status && !status.zotero.local_api ? `${waiting} ${t('Dafür muss Zotero laufen.')}` : waiting;
     action = btn(t('Zum Index'), { size: 'sm', onClick: () => navigate('index') });
   } else if (status && !status.llm.key) {
     text = t('Die Texte sind durchsuchbar. Für Fragen und Forschungsstand fehlt noch ein Sprachmodell.');

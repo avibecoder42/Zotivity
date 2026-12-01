@@ -136,7 +136,7 @@ def test_missing_chunks_are_added_by_the_next_job(library, monkeypatch):
     library.settings_store.update({"figures": {"auto_describe": True}})
     notes = []
     assert figures.start_auto(library, notes.append) is True
-    assert notes == ["Abschnitte der Abbildungen werden nachgetragen (1 Texte)"]
+    assert notes == ["Abschnitte der Abbildungen werden nachgetragen (1 Text)"]
     job = library.jobs.get(max(library.jobs._jobs))
     for _ in range(400):
         if job.status not in ("queued", "running"):
@@ -194,3 +194,66 @@ def test_source_header_marks_machine_descriptions():
                page_label="12", page_index=11, text="x", kind="figure", score=0.0, relevance=None)
     assert "(Abbildung, maschinell beschrieben)" in s.header()
     assert "maschinell beschrieben" in ANSWER_SYSTEM
+
+
+def test_redescribe_with_image_replaces_only_descriptions_without_image(library, monkeypatch):
+    """«Mit Bild neu beschreiben»: Beschreibungen, die ohne Bild entstanden, mit Bild ersetzen. Nimmt das Modell kein
+    Bild an, bleibt die alte Beschreibung (keine zweite Beschreibung ohne Bild)."""
+    old = ImageModel(reply="Nur aus der Bildunterschrift: Dokumentation nach Arbeitsfeld.")
+    install_models(monkeypatch, old, old)
+    library.settings_store.update({"figures": {"send_image": False}})
+    figures.describe(library, Job("figures", "t"))
+    assert old.images == [0] and library.store.figure_stats()["without_image"] == 1
+    est = figures.estimate(library)
+    assert est["without_image"] == 1 and est["redo_input_tokens"] == figures.INPUT_TOKENS + figures.IMAGE_TOKENS
+
+    # «Bild mitschicken» aus: nichts zu tun
+    with pytest.raises(ValueError, match="Bild mitschicken"):
+        figures.describe(library, Job("figures", "t"), redo_without_image=True)
+    library.settings_store.update({"figures": {"send_image": True}})
+
+    # Modell nimmt kein Bild an: alte Beschreibung bleibt, gezählt als unverändert
+    refusing = ImageModel(refuse_images=True)
+    install_models(monkeypatch, refusing, refusing)
+    job = Job("figures", "t")
+    res = figures.describe(library, job, redo_without_image=True)
+    assert res["described"] == 0 and res["skipped"] == 1 and refusing.images == []
+    assert "unverändert" in job.message
+    assert library.store.figures("users/0", "ATTF0001")[0]["description"].startswith("Nur aus der Bildunterschrift")
+
+    # Modell mit Bildverständnis: neu mit Bild, auch wenn ein Merker «versteht keine Bilder» gesetzt ist
+    model = ImageModel()
+    install_models(monkeypatch, model, model)
+    library.store.set_meta(figures._no_images_key(model), "1")
+    res = figures.describe(library, Job("figures", "t"), redo_without_image=True)
+    assert res["described"] == 1 and res["with_image"] == 1 and model.images == [1]
+    fig = library.store.figures("users/0", "ATTF0001")[0]
+    assert fig["description"] == DESCRIPTION and fig["with_image"] == 1
+    assert library.store.figure_stats()["without_image"] == 0
+    # die neue Beschreibung ist durchsuchbar, die alte nicht mehr
+    texts = [r[0] for r in library.store.con.execute("SELECT text FROM chunks WHERE kind='figure'")]
+    assert len(texts) == 1 and DESCRIPTION in texts[0]
+
+
+def test_redescribe_api_and_open_figures_in_old_chats(library, monkeypatch):
+    client = TestClient(create_app(library))
+    h = {"X-Zotivity": "1"}
+    assert client.post("/api/figures/redescribe", json={}, headers=h).status_code == 400  # nichts ohne Bild beschrieben
+    assert client.get("/api/figures").json()["without_image"] == 0
+
+    # Eine gespeicherte Antwort nennt die Abbildung als «noch nicht beschrieben»
+    fig = library.store.figures("users/0", "ATTF0001")[0]
+    chat = library.store.create_chat("Abbildung 2?")
+    library.store.add_chat_message(chat, "user", "Was zeigt Abbildung 2?")
+    library.store.add_chat_message(chat, "assistant", "Laut Bildunterschrift …",
+                                   meta={"figures_open": [{"fkey": fig["fkey"], "caption": "Abbildung 2"}]})
+
+    def open_now():
+        return client.get(f"/api/chats/{chat}").json()["messages"][1]["meta"]["figures_open"]
+
+    assert [f["fkey"] for f in open_now()] == [fig["fkey"]]
+    # später beschrieben (z. B. in den Einstellungen): beim Öffnen des Chats ist der Hinweis weg
+    model = ImageModel()
+    install_models(monkeypatch, model, model)
+    figures.describe(library, Job("figures", "t"))
+    assert open_now() == []

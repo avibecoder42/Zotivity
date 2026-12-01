@@ -9,7 +9,8 @@ import { t } from '../../core/i18n.js';
 import { fmtInt, debounce } from '../../core/util.js';
 import { btn, iconBtn, card, field, textInput, textArea, select, segmented, checkbox, notice, emptyState, badge, progress, spinner } from '../../ui/components.js';
 import { R, rs, enc, busy, isBusy, invalidate, needsLoad, loadFailed, noteLoadFailed, loadOk, loadingNote, refreshSummary, flushSaves, sourceLabel,
-  sourceBadges, statusBadge, authorsShort, loadProject, borderlineText, aiInfo, aiBadge, aiVisible, workspace, targetName, serverText } from './common.js';
+  sourceBadges, statusBadge, authorsShort, loadProject, borderlineText, aiInfo, aiBadge, aiVisible, workspace, targetName, serverText,
+  langName, langOptions } from './common.js';
 import { draft } from './project.js';
 import { librarySelect } from './folders.js';
 
@@ -105,6 +106,42 @@ function editRule(rule, list) {
   });
 }
 
+// ------------------------------------------------------------------ Sprach-Vorfilter
+// Erlaubte Sprachen wählen (Treffer anderer Sprachen werden ausgeblendet; ohne Sprachangabe bleiben sie sichtbar)
+function editLanguageRule(rule, list, pool) {
+  const d = { allowed: new Set(rule ? rule.allowed || [] : []) };
+  const codes = [...new Set([...(pool.languages || []).map(x => x.code).filter(c => c !== 'none'), ...d.allowed])];
+  const count = Object.fromEntries((pool.languages || []).map(x => [x.code, x.count]));
+  const save = async () => {
+    const allowed = codes.filter(c => d.allowed.has(c));
+    const next = rule ? list.map(x => (x.id === rule.id ? { ...x, allowed, active: true } : x))
+      : [...list, { kind: 'language', allowed, active: true }];
+    await savePrefilters(next);
+    closeModal();
+  };
+  openModal({
+    title: t('Vorfilter Sprache'),
+    body: () => h('div', { class: 'stack' },
+      h('p', { class: 'muted small' }, t('Treffer in den gewählten Sprachen bleiben sichtbar, alle anderen werden ausgeblendet. Treffer ohne Sprachangabe bleiben immer sichtbar.')),
+      h('div', { class: 'chips' }, codes.map(c => h('button', { type: 'button', key: c, class: ['chip', d.allowed.has(c) && 'chip-accent'],
+        onclick: () => { d.allowed.has(c) ? d.allowed.delete(c) : d.allowed.add(c); update(); } },
+      h('span', null, `${langName(c)}${count[c] != null ? ` (${fmtInt(count[c])})` : ''}`)))),
+      count.none ? h('div', { class: 'muted small' }, t('Ohne Sprachangabe: {n} Treffer (bleiben sichtbar).', { n: fmtInt(count.none) })) : null),
+    actions: () => [{ label: t('Abbrechen'), onClick: closeModal },
+      { label: t('Speichern'), kind: 'primary', disabled: !d.allowed.size, onClick: save }],
+  });
+}
+
+// Sprachfilter des Pools als Vorfilter übernehmen: wirkt dann auch auf Screening und KI-Lauf
+async function languageAsPrefilter(pool, code) {
+  const list = pool.prefilters;
+  const rule = list.find(x => x.kind === 'language');
+  const next = rule ? list.map(x => (x.id === rule.id ? { ...x, allowed: [code], active: true } : x))
+    : [...list, { kind: 'language', allowed: [code], active: true }];
+  await savePrefilters(next);
+  toast(t('Vorfilter gesetzt: nur {l}. Treffer in anderen Sprachen sind ausgeblendet, auch im Screening.', { l: langName(code) }), 'success', 6000);
+}
+
 // ------------------------------------------------------------------ Ausgeblendete prüfen (Schnellsichtung)
 function reviewHidden(rule) {
   const s = rs();
@@ -181,7 +218,7 @@ function prefilterCard(pool) {
     f.newPattern = '';
     savePrefilters([...list, item]);
   };
-  const custom = x => [...PATTERN_KINDS, 'year_min', 'type'].includes(x.kind);
+  const custom = x => [...PATTERN_KINDS, 'year_min', 'type'].includes(x.kind) || (x.kind === 'language' && list.filter(y => y.kind === 'language').length > 1);
   return card(t('Vorfilter vor dem Screening'), 'filter', h('div', { class: 'stack-sm' },
     h('p', { class: 'muted small' }, t('Vorfilter markieren nur – kein Treffer verschwindet. Treffer mit einem Ausnahmebegriff werden Grenzfälle; Ausgeblendete lassen sich prüfen und zurückholen.')),
     h('div', { class: 'rs-prefilters' }, list.map(x => h('div', { key: x.id, class: ['rs-prefilter', x.active && 'active'] },
@@ -190,11 +227,13 @@ function prefilterCard(pool) {
       h('span', { class: 'spacer' }),
       x.active && x.hidden > 0 && btn(t('Ausgeblendete prüfen'), { size: 'sm', kind: 'ghost', icon: 'review', onClick: () => reviewHidden(x) }),
       PATTERN_KINDS.includes(x.kind) && iconBtn('edit', t('Bearbeiten (Muster, Ausnahmen)'), () => editRule(x, list)),
+      x.kind === 'language' && iconBtn('edit', t('Sprachen wählen'), () => editLanguageRule(x, list, pool)),
       custom(x) && iconBtn('x', t('Vorfilter entfernen'), () => remove(x))))),
     h('div', { class: 'row wrap rs-prefilter-add' },
       select({ value: f.newKind, options: [{ value: 'title', label: t('Titel enthält') }, { value: 'text', label: t('Titel/Abstract enthält') },
         { value: 'journal', label: t('Zeitschrift enthält') }, { value: 'year_min', label: t('erschienen vor') },
-        { value: 'type', label: t('nur Zeitschriftenartikel') }], onChange: v => { f.newKind = v; update(); } }),
+        { value: 'type', label: t('nur Zeitschriftenartikel') }, { value: 'language', label: t('Sprache …') }],
+      onChange: v => { if (v === 'language') { editLanguageRule(null, list, pool); update(); return; } f.newKind = v; update(); } }),
       f.newKind !== 'type' && h('div', { class: 'grow' }, textInput({ value: f.newPattern, placeholder: f.newKind === 'year_min' ? '2006' : 'bully* OR mobbing',
         onInput: v => { f.newPattern = v; update(); }, onKeyDown: e => { if (e.key === 'Enter') add(); } })),
       btn(t('Vorfilter hinzufügen'), { size: 'sm', icon: 'plus', disabled: f.newKind !== 'type' && !f.newPattern.trim(), onClick: add }))));
@@ -308,7 +347,7 @@ function filterBar(pool) {
     h('input', { class: 'input rs-year', type: 'number', placeholder: t('ab Jahr'), value: f.year_from, onchange: e => set('year_from', e.target.value) }),
     h('input', { class: 'input rs-year', type: 'number', placeholder: t('bis Jahr'), value: f.year_to, onchange: e => set('year_to', e.target.value) }),
     h('div', { class: 'rs-filter-journal' }, textInput({ value: f.journal, placeholder: t('Zeitschrift'), onInput: v => set('journal', v) })),
-    h('input', { class: 'input rs-lang', placeholder: t('Sprache'), value: f.lang, title: t('Sprachcode, z. B. en'), oninput: e => set('lang', e.target.value) }),
+    select({ value: f.lang, label: t('Sprache'), options: langOptions(pool.languages, f.lang), onChange: v => set('lang', v) }),
     checkbox({ checked: f.show_hidden, label: t('Ausgeblendete zeigen'), onChange: v => set('show_hidden', v) }));
 }
 
@@ -399,6 +438,8 @@ export function poolTab() {
             h('div', { class: 'notice-actions' }, btn(t('Neu abgleichen'), { size: 'sm', icon: 'zotero', busy: isBusy('zotero-match'), onClick: zoteroMatch }))) : null,
           abstractsNotice(pool),
           filterBar(pool),
+          f.lang && f.lang !== 'none' ? notice('info', t('Der Sprachfilter gilt nur für diese Liste. Als Vorfilter blendet er die übrigen Sprachen auch im Screening und im KI-Lauf aus (Treffer ohne Sprachangabe bleiben sichtbar).'),
+            h('div', { class: 'notice-actions' }, btn(t('Als Vorfilter: nur {l}', { l: langName(f.lang) }), { size: 'sm', icon: 'filter', onClick: () => languageAsPrefilter(pool, f.lang) }))) : null,
           h('div', { class: 'muted small' }, t('{n} angezeigt', { n: fmtInt(pool.items.length) }), s.busy['loading:pool'] ? ' …' : ''),
           h('div', { class: 'table-wrap card rs-table-card' }, h('table', { class: 'grid clickable rs-pool' },
             h('thead', null, h('tr', null, h('th', { class: 'num' }, t('Jahr')), h('th', null, t('Titel')), h('th', null, t('Fundstelle')), h('th', null, t('Stand')))),

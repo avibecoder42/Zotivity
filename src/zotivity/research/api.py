@@ -178,11 +178,16 @@ class KeyPapersIn(BaseModel):
     text: str = ""
 
 
+class LanguageIn(BaseModel):
+    lang: str = "de"
+
+
 class AiScreenIn(BaseModel):
     limit: int = 20
     scope: str = "open"                     # open | borderline | all
     redo: str = ""                          # "" nur neue | failed: auch ohne gültige Antwort | all: alle neu
     since: str | None = None                # Beginn des Durchgangs (aus der ersten Antwort)
+    lang: str = ""                          # nur diese Sprache(n): de | de,en | none (ohne Angabe)
 
 
 class FindFulltextIn(BaseModel):
@@ -221,11 +226,11 @@ def make_router(svc: ResearchService) -> APIRouter:
 
     @r.post("/projects/{pid}/ai/screening")
     def ai_screening(pid: int, body: AiScreenIn):
-        return svc.ai_screen(pid, body.limit, body.scope, body.redo, body.since)
+        return svc.ai_screen(pid, body.limit, body.scope, body.redo, body.since, body.lang)
 
     @r.get("/projects/{pid}/ai/plan")
-    def ai_plan(pid: int):
-        return svc.ai_plan(pid)
+    def ai_plan(pid: int, lang: str = ""):
+        return svc.ai_plan(pid, lang)
 
     @r.post("/projects/{pid}/ai/sources")
     def ai_sources(pid: int):
@@ -319,6 +324,10 @@ def make_router(svc: ResearchService) -> APIRouter:
     def run_query(qid: int, body: RunIn):
         return svc.run_query(qid, body.max_records)
 
+    @r.post("/queries/{qid}/language")
+    def language_query(qid: int, body: LanguageIn):
+        return svc.language_query(qid, body.lang)
+
     @r.post("/queries/{qid}/translate")
     def translate_query(qid: int, body: TargetsIn):
         return {"queries": svc.translate_query(qid, body.targets)}
@@ -376,8 +385,8 @@ def make_router(svc: ResearchService) -> APIRouter:
         return svc.set_key_papers(pid, body.text)
 
     @r.get("/projects/{pid}/screening")
-    def screening(pid: int, status: str = "open"):
-        return svc.queue(pid, status)
+    def screening(pid: int, status: str = "open", lang: str = ""):
+        return svc.queue(pid, status, lang)
 
     @r.post("/projects/{pid}/decisions")
     def decide(pid: int, body: DecisionIn):

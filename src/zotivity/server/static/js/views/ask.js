@@ -7,7 +7,7 @@ import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, segmented, notice, spinner, numberInput, toggle, field, emptyState, multiSelect, paneProps, splitter } from '../ui/components.js';
 import { markdown } from '../core/markdown.js';
-import { fmtAgo, fmtInt, fmtNum, nTexts, nIndexed } from '../core/util.js';
+import { fmtAgo, fmtInt, fmtNum, nTexts, nTextsDat, nIndexed } from '../core/util.js';
 import { navigate, viewHeader, openSourcePopover } from './shell.js';
 import { exportMenu, copyTarget } from './exports.js';
 import { coverageNotice } from './embedmodels.js';
@@ -301,13 +301,13 @@ function basisLine(m) {
   const kind = b.qtype && b.qtype !== 'detail' ? ` · ${t('Frageart: {q}', { q: QTYPE_LABELS()[b.qtype] || b.qtype })}` : '';
   if (b.mode === 'cards') {
     const text = b.passages
-      ? t('Grundlage: Karten von {c} von {n} Texten und {p} Textstellen aus {d} Texten', { c: fmtInt(b.cards), n: fmtInt(b.scope_docs), p: fmtInt(b.passages), d: fmtInt(b.passage_docs) })
-      : t('Grundlage: Karten von {c} von {n} Texten (Abstract, Angaben, Auswertungsblatt)', { c: fmtInt(b.cards), n: fmtInt(b.scope_docs) });
+      ? t('Grundlage: Karten von {c} von {n} und {p} Textstellen aus {d}', { c: fmtInt(b.cards), n: nTextsDat(b.scope_docs), p: fmtInt(b.passages), d: nTextsDat(b.passage_docs) })
+      : t('Grundlage: Karten von {c} von {n} (Abstract, Angaben, Auswertungsblatt)', { c: fmtInt(b.cards), n: nTextsDat(b.scope_docs) });
     return h('div', { class: 'basis-line' }, icon('layers', 12), h('span', null, text + kind));
   }
   const named = b.named && b.named.length ? ` · ${t('zuerst im genannten Text: {c}', { c: b.named.join('; ') })}` : '';
   return h('div', { class: 'basis-line' }, icon('quote', 12),
-    h('span', null, t('Grundlage: {p} Textstellen aus {d} von {n} Texten', { p: fmtInt(b.passages), d: fmtInt(b.docs), n: fmtInt(b.scope_docs) }) + kind + named));
+    h('span', null, t('Grundlage: {p} Textstellen aus {d} von {n}', { p: fmtInt(b.passages), d: fmtInt(b.docs), n: nTextsDat(b.scope_docs) }) + kind + named));
 }
 
 // Notizen je Etappe (Lesen in Etappen), eingeklappt unter der Antwort
@@ -391,7 +391,7 @@ const AUTO_LABELS = () => ({ top_k: t('Textstellen'), max_chunks_per_doc: t('Max
 function autoTitle(p) {
   const lines = Object.entries(p.auto || {}).map(([k, v]) => `${AUTO_LABELS()[k] || k}: ${v >= 50 && k === 'max_chunks_per_doc' ? t('unbegrenzt') : v}`);
   if (p.fixed && p.fixed.length) lines.push(t('Fest unter Experten: {f}', { f: p.fixed.map(k => AUTO_LABELS()[k] || k).join(', ') }));
-  return [t('Automatisch angepasst an {n} Texte im Suchbereich', { n: fmtInt(p.n_docs) }), ...lines].join('\n');
+  return [(p.n_docs === 1 ? t('Automatisch angepasst an 1 Text im Suchbereich') : t('Automatisch angepasst an {n} Texte im Suchbereich', { n: fmtInt(p.n_docs) })), ...lines].join('\n');
 }
 
 function planLine() {

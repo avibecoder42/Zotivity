@@ -15,7 +15,7 @@ from collections.abc import Callable
 from ..errors import SourceError
 from ..http import Http
 from ..records import norm_doi
-from . import SearchResult
+from . import SearchResult, PUBMED_LANGUAGES, language_codes
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
 PUBMED_LIMIT = 10000  # E-utilities liefert pro Suche höchstens 10'000 Datensätze
@@ -50,6 +50,9 @@ class PubMed:
         return out
 
     def _esearch(self, term: str, limits: dict | None) -> dict:
+        langs = language_codes(limits)
+        if langs:  # Sprachgrenze wie in PubMed selbst: (…) AND (german[la] OR …)
+            term = f"({term}) AND ({' OR '.join(f'{PUBMED_LANGUAGES[c]}[la]' for c in langs)})"
         raw = self._call("esearch.fcgi", {"db": "pubmed", "term": term, "usehistory": "y", "retmax": 0,
                                           "retmode": "json", **self._limits(limits)})
         try:

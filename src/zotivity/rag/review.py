@@ -574,7 +574,8 @@ class ReviewService:
         state["step"] = "candidates"
         self.store.update_review_state(review_id, state)
         n_inc = sum(1 for d in docs if d["included"])
-        job.update(phase="Fertig", message=f"{n_inc} Texte vorgeschlagen, {len(docs) - n_inc} weitere zur Prüfung")
+        job.update(phase="Fertig", message=(f"1 Text vorgeschlagen, {len(docs) - n_inc} weitere zur Prüfung" if n_inc == 1
+                                           else f"{n_inc} Texte vorgeschlagen, {len(docs) - n_inc} weitere zur Prüfung"))
         return {"candidates": len(docs), "included": n_inc}
 
     def export_collection(self, review_id: int) -> dict:

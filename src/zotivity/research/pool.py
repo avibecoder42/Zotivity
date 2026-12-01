@@ -252,7 +252,7 @@ def filter_pool(items: list[dict], *, source: str = "", query: str = "", year_fr
             continue
         if journal and journal.lower() not in (it["journal"] or "").lower():
             continue
-        if lang and (it["lang"] or "").lower() != lang.lower():
+        if lang and not lang_matches(it, lang):
             continue
         if rx and not rx.search(f"{it['title']} {it['abstract']}"):
             continue
@@ -263,6 +263,41 @@ def filter_pool(items: list[dict], *, source: str = "", query: str = "", year_fr
         if status.startswith("ai_") and ((it.get("ai") or {}).get("label") or "none") != status[3:]:
             continue
         out.append(it)
+    return out
+
+
+UNKNOWN_LANG = "none"  # Sprachfilter: Treffer ohne Sprachangabe
+
+
+def lang_matches(it: dict, lang: str) -> bool:
+    """Sprachfilter: ein Code (``de``), mehrere mit Komma (``de,en``), ``none`` = ohne Sprachangabe."""
+    have = (it.get("lang") or "").lower()
+    wanted = {x.strip().lower() for x in lang.split(",") if x.strip()}
+    return (have or UNKNOWN_LANG) in wanted
+
+
+def languages(items: list[dict]) -> list[dict]:
+    """Sprachen der Treffer mit Anzahl, häufigste zuerst; ohne Angabe als ``none`` am Schluss."""
+    counts: dict[str, int] = {}
+    for it in items:
+        code = (it.get("lang") or "").lower() or UNKNOWN_LANG
+        counts[code] = counts.get(code, 0) + 1
+    known = sorted(((c, n) for c, n in counts.items() if c != UNKNOWN_LANG), key=lambda x: (-x[1], x[0]))
+    tail = [(UNKNOWN_LANG, counts[UNKNOWN_LANG])] if UNKNOWN_LANG in counts else []
+    return [{"code": c, "count": n} for c, n in known + tail]
+
+
+def balanced(items: list[dict]) -> list[dict]:
+    """Reihenfolge für Screening und KI-Lauf: Quellen abwechselnd statt in der Reihenfolge des Imports (sonst kommt eine
+    Quelle erst nach allen Treffern der vorigen dran – ein früh abgebrochener Lauf träfe nur die ersten). Innerhalb einer
+    Quelle bleibt die Reihenfolge des Abrufs (die relevantesten zuerst)."""
+    groups: dict[str, list[dict]] = {}
+    for it in items:
+        groups.setdefault((it.get("sources") or [""])[0], []).append(it)
+    out: list[dict] = []
+    lists = list(groups.values())
+    for i in range(max((len(x) for x in lists), default=0)):
+        out += [x[i] for x in lists if i < len(x)]
     return out
 
 

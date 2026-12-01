@@ -8,7 +8,8 @@ import { t } from '../../core/i18n.js';
 import { fmtInt, fmtDate, debounce, copyToClipboard } from '../../core/util.js';
 import { btn, iconBtn, card, field, textInput, textArea, select, checkbox, notice, emptyState, spinner, numberInput } from '../../ui/components.js';
 import { icon } from '../../ui/icons.js';
-import { R, rs, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, sourceLabel, isLive, projectSources, catalogEntry, limitsText, dropZone, readFileB64, workspace, serverText, openTab } from './common.js';
+import { R, rs, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, sourceLabel, isLive, projectSources, catalogEntry, limitsText, dropZone, readFileB64, workspace, serverText, openTab,
+  langName } from './common.js';
 
 const OSF_PROVIDERS = [{ value: 'psyarxiv', label: 'PsyArXiv' }, { value: 'socarxiv', label: 'SocArXiv' },
   { value: 'edarxiv', label: 'EdArXiv' }, { value: 'osf', label: 'OSF Preprints' }];
@@ -125,6 +126,12 @@ function editQuery(q, source) {
             const set = new Set(d.limits.providers || []); on ? set.delete(o.value) : set.add(o.value); setLimit('providers', [...set]);
           } }, h('span', null, o.label));
         }))),
+        languageSources().includes(d.source) && field(t('Sprache'), h('div', { class: 'chips' }, LIMIT_LANGS.map(c => {
+          const on = (d.limits.languages || []).includes(c);
+          return h('button', { type: 'button', key: c, class: ['chip', on && 'chip-accent'], title: t('Nur Treffer in dieser Sprache (laut Datenbank)'), onclick: () => {
+            const set = new Set(d.limits.languages || []); on ? set.delete(c) : set.add(c); setLimit('languages', LIMIT_LANGS.filter(x => set.has(x)));
+          } }, h('span', null, langName(c)));
+        }))),
         d.source === 'eric' && field(t('ERIC'), checkbox({ checked: !!d.limits.peer_reviewed, label: t('nur begutachtet (peer reviewed)'),
           onChange: v => setLimit('peer_reviewed', v || null) })),
         d.source === 'openalex' && field(t('Typen (OpenAlex)'), h('div', { class: 'chips' }, OA_TYPES.map(o => {
@@ -195,6 +202,50 @@ function translateQuery(q) {
   });
 }
 
+// Sprachen, die sich im Suchstring als Grenze setzen lassen; Quellen, die eine Sprachgrenze kennen
+const LIMIT_LANGS = ['de', 'en', 'fr', 'it'];
+const languageSources = () => (rs().info && rs().info.language_limit_sources) || ['openalex', 'pubmed', 'europepmc', 'swisscovery'];
+
+// Zweite Anfrage nur in einer Sprache: gleicher Suchstring, Sprachgrenze, Name mit Kürzel
+async function languageQuery(q, lang) {
+  const r = await busy(`lang:${q.id}`, () => api.post(`${R}/queries/${q.id}/language`, { lang }));
+  if (!r) return;
+  invalidate('queries');
+  toast(t('Neuer Suchstring „{n}“: nur {l}. Jetzt zählen oder suchen.', { n: r.name, l: langName(lang) }), 'success', 6000);
+  update();
+}
+
+// Lauf abgeschnitten: die Datenbank meldet mehr Treffer, als geholt wurden (nur die relevantesten)
+const truncated = r => r && r.kind !== 'import' && r.hits != null && r.hits > r.fetched;
+const truncHelp = q => [t('Geholt wurden nur die relevantesten Treffer. Was darunter liegt – oft die wenigen deutschsprachigen –, fehlt im Pool.'),
+  t('Möglich: „Höchstens holen“ erhöhen, die Anfrage enger fassen oder eine zweite Anfrage nur in einer Sprache anlegen (Knopf DE).'),
+  q && q.source === 'swisscovery' ? t('swisscovery liefert nicht nach Relevanz: Der Ausschnitt ist dort eher zufällig.') : ''].filter(Boolean).join('\n');
+
+// Hinweis oben: welche Suchstrings abgeschnitten sind
+function truncatedNotice(queries) {
+  const cut = (queries || []).filter(q => q.current_run && truncated(q.last_run));
+  if (!cut.length) return null;
+  return notice('warning', h('div', { class: 'stack-sm' },
+    h('div', null, cut.length === 1 ? t('Bei 1 Suchstring wurden nicht alle Treffer geholt:') : t('Bei {n} Suchstrings wurden nicht alle Treffer geholt:', { n: cut.length })),
+    h('ul', { class: 'small' }, cut.slice(0, 6).map(q => h('li', { key: q.id }, h('b', null, `${sourceLabel(q.source)} – ${q.name}`), ': ',
+      t('{f} von {h} geholt – nur die relevantesten', { f: fmtInt(q.last_run.fetched), h: fmtInt(q.last_run.hits) })))),
+    h('div', { class: 'small' }, t('Möglich: „Höchstens holen“ erhöhen (Bearbeiten), die Anfrage enger fassen oder eine zweite Anfrage nur in einer Sprache anlegen (Knopf DE in der Zeile).'))),
+  null, { dismiss: `rs-trunc:${rs().pid}:${cut.map(q => `${q.id}-${q.last_run.id}`).join(',')}` });
+}
+
+// Deutschsprachige Datenbanken ohne Schnittstelle (FIS Bildung, SSOAR, peDOCS): gewählt, aber noch nichts importiert
+function germanSourcesNotice(runs) {
+  const s = rs();
+  const imported = new Set((runs || []).filter(r => r.kind === 'import').map(r => r.source));
+  const missing = projectSources().map(id => catalogEntry(id)).filter(c => c && c.access === 'export' && (c.languages || []).includes('de') && !imported.has(c.id));
+  if (!missing.length) return null;
+  return notice('info', h('div', { class: 'stack-sm' },
+    h('div', null, t('Gewählt, aber noch nicht importiert: deutschsprachige Datenbanken ohne Schnittstelle. Dort suchen, als RIS exportieren und hier unter „RIS-Import“ einlesen:')),
+    h('ul', { class: 'small' }, missing.map(c => h('li', { key: c.id }, h('b', null, c.label), c.how ? ` – ${t(c.how)}` : '',
+      c.terms ? [' ', h('a', { href: c.terms, target: '_blank', rel: 'noopener' }, t('Zur Datenbank'))] : null)))),
+  null, { dismiss: `rs-german:${s.pid}:${missing.map(c => c.id).join(',')}` });
+}
+
 async function removeQuery(q) {
   if (!(await confirmDialog(t('Suchstring löschen?'), t('„{n}“ ({s}) mit allen Versionen löschen? Seine Treffer verschwinden aus dem Pool, ausser sie stammen auch aus einem anderen Suchstring oder sind schon entschieden. Das Protokoll der Läufe bleibt.', { n: q.name, s: sourceLabel(q.source) }), { ok: t('Löschen'), danger: true }))) return;
   await run(() => api.del(`${R}/queries/${q.id}`));
@@ -222,6 +273,8 @@ function queryRow(q, soleLive) {
         : h('span', { class: 'muted' }, '–')) : h('span', { class: 'muted small' }, t('in der Datenbank'))),
       h('td', { class: 'small' }, last ? h('div', { title: fmtDate(last.run_at) },
         h('div', null, t('{f} geholt · {n} neu', { f: fmtInt(last.fetched), n: fmtInt(last.new_records) })),
+        truncated(last) ? h('div', { class: 'warn-text small', title: truncHelp(q) }, icon('alert', 12), ' ',
+          t('{f} von {h} geholt – nur die relevantesten', { f: fmtInt(last.fetched), h: fmtInt(last.hits) })) : null,
         !q.current_run ? h('div', { class: 'warn-text small rs-old-version', title: t('Die letzte Suche lief mit einer früheren Version dieses Suchstrings. Erst „Suchen“ führt die aktuelle Version aus; das Kreissymbol holt nur die Trefferzahl.') },
           t('mit v{v} gesucht – neu suchen', { v: last.version })) : null)
         : h('span', { class: 'muted' }, t('noch nicht gesucht'))),
@@ -230,6 +283,9 @@ function queryRow(q, soleLive) {
         live && btn(t('Suchen'), { size: 'sm', icon: 'play', kind: soleLive && !q.current_run ? 'primary' : 'secondary', busy: isBusy(`run:${q.id}`), onClick: () => runQuery(q) }),
         iconBtn('edit', t('Bearbeiten'), () => editQuery(q)),
         q.source === 'pubmed' && iconBtn('globe', t('In die gewählten Datenbanken übersetzen'), () => translateQuery(q)),
+        languageSources().includes(q.source) && !(q.limits && (q.limits.languages || []).length) && btn('DE', { size: 'sm', kind: 'ghost',
+          title: t('Zweite Anfrage mit derselben Suche, nur deutschsprachige Treffer (Name „{n}_de“)', { n: q.name }), busy: isBusy(`lang:${q.id}`),
+          onClick: () => languageQuery(q, 'de') }),
         iconBtn('copy', t('Kopieren'), async () => { await copyToClipboard(q.string); toast(t('Kopiert.'), 'success', 1500); }),
         iconBtn('trash', t('Löschen'), () => removeQuery(q)))),
     open && h('tr', { key: `qd${q.id}`, class: 'rs-detail-row' }, h('td', { colspan: 5 },
@@ -384,6 +440,7 @@ export function searchTab() {
         live.length > 1 ? btn(t('Alle suchen ({n})', { n: live.length }), { icon: 'play', kind: live.some(q => !q.current_run) ? 'primary' : 'secondary', disabled: !!st.batch,
           title: t('Alle Suchstrings aller direkt durchsuchbaren Quellen nacheinander suchen; der Pool folgt danach der jeweils letzten Suche'),
           onClick: () => searchAll('*', live) }) : null),
+      truncatedNotice(queries),
       everything ? h('div', { class: 'row' }, spinner(14), h('span', null, `${everything.label}: ${everything.done}/${everything.total}`),
         btn(t('Anhalten'), { size: 'sm', kind: 'ghost', onClick: () => { st.batch = null; update(); } })) : null,
       queries == null ? loadingNote('queries')
@@ -392,6 +449,6 @@ export function searchTab() {
             // Nur RIS-Importe: Sie sind keine Suchstrings, sonst sähe es aus, als wäre nichts geschehen
             ? t('Deine RIS-Importe stehen rechts unter „Bisher importiert“, ihre Datensätze sind im Pool. Suchstrings für direkt durchsuchbare Datenbanken kommen aus der Suchstrategie, von Hand oder aus Textdateien.')
             : t('Aus der Suchstrategie übernehmen, von Hand einfügen oder als Textdateien laden.'))),
-  [filesCard(), otherSourcesCard(),
+  [germanSourcesNotice(runs), filesCard(), otherSourcesCard(),
     runs && runs.length ? h('div', { key: 'runs' }, btn(t('Protokoll der Läufe ({n})', { n: fmtInt(runs.length) }), { icon: 'history', onClick: () => showRuns(runs) })) : null]);
 }

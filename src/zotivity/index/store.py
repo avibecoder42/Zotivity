@@ -919,11 +919,32 @@ class Store:
         out = [{**dict(r), "bbox": json.loads(r["bbox"])} for r in rows]
         return out if items is None else [r for r in out if (r["lib"], r["item_key"]) in items]
 
+    def described_figures(self, fkeys: Iterable[str]) -> set[str]:
+        """Welche dieser Abbildungen schon eine Beschreibung haben."""
+        keys = [k for k in set(fkeys) if k]
+        out: set[str] = set()
+        for i in range(0, len(keys), 500):
+            batch = keys[i:i + 500]
+            out |= {r[0] for r in self.con.execute(
+                f"SELECT fkey FROM figure_texts WHERE fkey IN ({','.join('?' * len(batch))})", batch)}
+        return out
+
+    def figures_without_image(self, items: set[tuple[str, str]] | None = None) -> list[dict]:
+        """Abbildungen, deren Beschreibung ohne Bild entstand (nur aus Bildunterschrift und Text), samt Pfad."""
+        rows = self.con.execute(
+            "SELECT f.*, a.path, a.parent FROM figures f JOIN attachments a ON a.lib=f.lib AND a.key=f.att_key"
+            " JOIN figure_texts t ON t.fkey=f.fkey WHERE COALESCE(t.with_image, 0)=0"
+            " ORDER BY f.lib, f.att_key, f.n").fetchall()
+        out = [{**dict(r), "bbox": json.loads(r["bbox"])} for r in rows]
+        return out if items is None else [r for r in out if (r["lib"], r["item_key"]) in items]
+
     def figure_stats(self, items: set[tuple[str, str]] | None = None) -> dict:
-        rows = self.con.execute("SELECT f.lib, f.item_key, t.fkey IS NOT NULL AS described FROM figures f"
+        rows = self.con.execute("SELECT f.lib, f.item_key, t.fkey IS NOT NULL AS described,"
+                                " t.fkey IS NOT NULL AND COALESCE(t.with_image, 0)=0 AS no_image FROM figures f"
                                 " LEFT JOIN figure_texts t ON t.fkey=f.fkey").fetchall()
         rows = [r for r in rows if items is None or (r["lib"], r["item_key"]) in items]
         return {"figures": len(rows), "described": sum(1 for r in rows if r["described"]),
+                "without_image": sum(1 for r in rows if r["no_image"]),
                 "texts": len({(r["lib"], r["item_key"]) for r in rows})}
 
     def set_figure_description(self, fkey: str, description: str, model: str, with_image: bool) -> None:

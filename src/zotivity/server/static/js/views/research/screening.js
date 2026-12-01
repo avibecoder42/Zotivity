@@ -11,12 +11,12 @@ import { t } from '../../core/i18n.js';
 import { fmtInt, debounce } from '../../core/util.js';
 import { btn, card, field, segmented, select, checkbox, toggle, emptyState, progress, badge, notice, textInput, spinner, paneProps, splitter } from '../../ui/components.js';
 import { R, rs, invalidate, needsLoad, loadFailed, noteLoadFailed, loadOk, loadingNote, refreshSummary, sourceBadges, folderLabel, statusBadge,
-  borderlineText, aiInfo, aiBadge, AI_LABELS, fmtUsd, aiVisible, tokenText, costOf, addUsed, noteUsage } from './common.js';
+  borderlineText, aiInfo, aiBadge, AI_LABELS, fmtUsd, aiVisible, tokenText, costOf, addUsed, noteUsage, langOptions } from './common.js';
 import { listView, listSideCard } from './screening_list.js';
 import { icon } from '../../ui/icons.js';
 
 const savedView = () => { try { return localStorage.getItem('litsearch.screenView') === 'list' ? 'list' : 'cards'; } catch { return 'cards'; } };
-const sc = () => ui('rs-screen', { status: 'open', index: 0, jumpTo: null, saving: false, view: savedView() });
+const sc = () => ui('rs-screen', { status: 'open', lang: '', index: 0, jumpTo: null, saving: false, view: savedView() });
 const isList = () => sc().view === 'list';
 const summaryLater = debounce(refreshSummary, 600);
 
@@ -41,10 +41,11 @@ function loadQueue() {
   s.busy['loading:queue'] = true;
   const pid = s.pid;
   const status = st.status;
-  api.get(`${R}/projects/${pid}/screening?status=${status}`).then(r => {
+  const lang = st.lang || '';
+  api.get(`${R}/projects/${pid}/screening?status=${status}${lang ? `&lang=${encodeURIComponent(lang)}` : ''}`).then(r => {
     // Inzwischen eine andere Auswahl oder Recherche: Antwort verwerfen, sonst stünde die alte Liste unter der neuen
     // Auswahl. Das nächste Zeichnen lädt die richtige.
-    if (s.pid !== pid || st.status !== status) return;
+    if (s.pid !== pid || st.status !== status || (st.lang || '') !== lang) return;
     if (st.jumpTo != null) {
       const i = r.items.findIndex(it => it.id === st.jumpTo);
       st.index = i >= 0 ? i : Math.min(st.index, Math.max(0, r.items.length - 1));
@@ -68,6 +69,15 @@ function setStatus(v) {
   st.status = v; st.index = 0;
   invalidate('queue');  // auch nach einem gescheiterten Abruf gleich laden
   rs().queue = null;  // andere Auswahl: nicht die alte zeigen
+  update();
+}
+
+// Sprache: nur Treffer dieser Sprache sichten (z. B. die wenigen deutschsprachigen zuerst)
+function setLang(v) {
+  const st = sc();
+  st.lang = v; st.index = 0;
+  invalidate('queue');
+  rs().queue = null;
   update();
 }
 
@@ -320,7 +330,7 @@ const countsText = c => Object.entries(c).map(([k, v]) => `${(AI_COUNT_LABEL[k] 
 
 // Stapel für Stapel, bis nichts mehr offen ist oder angehalten wird; ``since`` sorgt dafür, dass ein Durchgang jeden
 // Treffer nur einmal fragt
-async function aiRun(scope, redo, total) {
+async function aiRun(scope, redo, total, lang = '') {
   const s = rs();
   const a = aiSt();
   const r0 = { pid: s.pid, total, done: 0, counts: {}, since: null, stop: false, used: { input: 0, output: 0, cost: null } };
@@ -328,7 +338,7 @@ async function aiRun(scope, redo, total) {
   update();
   try {
     while (!r0.stop) {
-      const r = await run(() => api.post(`${R}/projects/${r0.pid}/ai/screening`, { limit: 20, scope, redo, since: r0.since }));
+      const r = await run(() => api.post(`${R}/projects/${r0.pid}/ai/screening`, { limit: 20, scope, redo, since: r0.since, lang }));
       Object.assign(r0, { since: r.since, total: r0.done + r.processed + r.remaining, used: addUsed(r0.used, r.used) });
       r0.done += r.processed;
       noteUsage(r);
@@ -351,8 +361,10 @@ async function aiRun(scope, redo, total) {
 
 function aiStartDialog() {
   const s = rs();
-  const d = { plan: null, scope: 'open', failed: true, again: false };
-  run(() => api.get(`${R}/projects/${s.pid}/ai/plan`)).then(r => { d.plan = r; update(); }).catch(() => closeModal());
+  const d = { plan: null, scope: 'open', failed: true, again: false, lang: sc().lang || '' };
+  const loadPlan = () => run(() => api.get(`${R}/projects/${s.pid}/ai/plan${d.lang ? `?lang=${encodeURIComponent(d.lang)}` : ''}`))
+    .then(r => { d.plan = r; update(); }).catch(() => closeModal());
+  loadPlan();
   const redo = () => (d.again ? 'all' : d.failed ? 'failed' : '');
   const count = () => {
     const c = d.plan.scopes[d.scope];
@@ -376,6 +388,9 @@ function aiStartDialog() {
           { v: d.plan.vendor || t('den Anbieter') })),
         field(t('Welche Treffer'), segmented({ size: 'sm', value: d.scope, onChange: v => { d.scope = v; update(); },
           options: Object.keys(scopeLabel).map(k => ({ value: k, label: scopeLabel[k] })) })),
+        (d.plan.languages || []).length > 1 || d.lang ? field(t('Sprache'), select({ value: d.lang, label: t('Sprache'),
+          options: langOptions(d.plan.languages, d.lang), onChange: v => { d.lang = v; d.plan = null; update(); loadPlan(); } }),
+        { hint: t('Die Treffer kommen nach Quellen abwechselnd dran; ein früh angehaltener Lauf trifft so alle Quellen.') }) : null,
         h('div', { class: 'muted small' }, t('{n} noch ohne Vorschlag · {f} ohne gültige Antwort · {d} mit Vorschlag',
           { n: fmtInt(c.new), f: fmtInt(c.failed), d: fmtInt(c.done) })),
         c.failed ? checkbox({ checked: d.failed || d.again, disabled: d.again, label: t('Treffer ohne gültige Antwort noch einmal fragen ({n})', { n: fmtInt(c.failed) }),
@@ -389,7 +404,7 @@ function aiStartDialog() {
     },
     actions: () => [{ label: t('Abbrechen'), onClick: closeModal },
       { label: t('Starten'), kind: 'ai', icon: 'ai', disabled: !d.plan || !count(),
-        onClick: () => { const args = [d.scope, redo(), count()]; closeModal(); aiRun(...args); } }],
+        onClick: () => { const args = [d.scope, redo(), count(), d.lang]; closeModal(); aiRun(...args); } }],
   });
 }
 
@@ -455,6 +470,8 @@ export function screeningTab() {
           ...(list ? [] : [{ value: 'include', label: t('eingeschlossen') }, { value: 'exclude', label: t('ausgeschlossen') }, { value: 'all', label: t('alle') },
             { value: 'hidden', label: t('ausgeblendet'), title: t('Durch Vorfilter ausgeblendete Treffer einzeln prüfen') }])] }),
         list ? h('span', { class: 'muted small', title: t('Eingeschlossene, Ausgeschlossene und Ausgeblendete zeigt die Ansicht „Karten“') }, t('Entschiedene: Ansicht Karten')) : null,
+        queue && ((queue.languages || []).length > 1 || st.lang) ? h('div', { class: 'rs-lang-select', title: t('Nur Treffer dieser Sprache sichten (Zahlen: offene Treffer)') },
+          select({ value: st.lang || '', label: t('Sprache'), options: langOptions(queue.languages, st.lang), onChange: setLang })) : null,
         hasAi ? toggle({ checked: aiVisible(), label: t('KI-Vorschläge'), onChange: setAiVisible,
           title: aiVisible() ? t('Ausschalten: blind sichten – KI-Vorschläge sind im Screening und im Pool ausgeblendet; im Protokoll steht, welche Entscheide ohne sichtbaren Vorschlag fielen.')
             : t('Einschalten: KI-Vorschläge auf den Karten, in der Liste und im Pool zeigen.') }) : null,
