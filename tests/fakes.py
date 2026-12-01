@@ -101,6 +101,7 @@ class FakeZotero:
         self.plugin = True  # Zotivity-Plugin installiert (Schnittstelle /zotivity/uris)
         self.plugin_version = (0, 10)  # ab 0.10: Stile installieren (/zotivity/styles/install)
         self.installed_styles: dict[str, str] = {}
+        self.findable: set[str] = set()  # Einträge, für die „Volltext finden“ des Plugins eine PDF findet
         self.schema = SCHEMA
         self.writes: list[dict] = []
         self.json_item_requests = 0  # Anfragen mit vollem JSON (lösen in Zotero MD5-Berechnungen aus)
@@ -213,6 +214,18 @@ class FakeZotero:
             refs = json.loads(request.content or b"{}").get("items", [])
             return self._resp(200, {"uris": {r: f"http://zotero.org/users/local/abcd1234/items/{r.split(':')[1]}"
                                              for r in refs}})
+        if path == "/zotivity/find-fulltext":
+            # Plugin ab 1.3.1: Zotero sucht selbst („Volltext finden“); findet für die Schlüssel in self.findable
+            if not self.plugin:
+                return self._resp(404, text="No endpoint found")
+            out = {}
+            for ref in json.loads(request.content or b"{}").get("items", []):
+                key = ref.split(":", 1)[1]
+                found = key in self.findable
+                if found:
+                    self.add_pdf(f"Z{key[:7]}", key, ["Von Zotero gefundener Volltext. " * 40])
+                out[ref] = {"found": found, "attachment": f"Z{key[:7]}" if found else None}
+            return self._resp(200, {"results": out})
         if path == "/zotivity/styles/install":
             # Plugin ab 1.0.0: eigenen Stil installieren (nur mit X-Zotivity und Zotivity-Kennung, wie im Plugin)
             if not self.plugin or self.plugin_version < (0, 10):
@@ -243,6 +256,8 @@ class FakeZotero:
         m = re.fullmatch(rf"/api/{lib}/(?:collections/(\w+)/)?items(/top)?", path)
         if m:
             items = list(self.items.values())
+            if not params.get("includeTrashed"):  # wie Zotero: Papierkorb nur auf Wunsch
+                items = [i for i in items if not i["data"].get("deleted")]
             if m.group(1):
                 items = [i for i in items if m.group(1) in i["data"].get("collections", [])]
             # Suchsyntax wie Zotero: mehrere itemType-Parameter UND-verknüpft, "-" = Negation, "||" = ODER
@@ -272,6 +287,11 @@ class FakeZotero:
         m = re.fullmatch(rf"/api/{lib}/items/(\w+)/fulltext", path)
         if m:
             return self._resp(404, text="Not found")
+        m = re.fullmatch(rf"/api/{lib}/items/(\w+)/children", path)
+        if m:  # wie Zotero: unbekannter (z. B. gelöschter) Eintrag → 404
+            if m.group(1) not in self.items:
+                return self._resp(404, text="Not found")
+            return self._resp(200, [i for i in self.items.values() if i["data"].get("parentItem") == m.group(1)])
         m = re.fullmatch(rf"/api/{lib}/items/(\w+)/file/view/url", path)
         if m and m.group(1) in self.items:
             href = ((self.items[m.group(1)].get("links") or {}).get("enclosure") or {}).get("href")
@@ -295,7 +315,10 @@ class FakeZotero:
     def _write(self, request: httpx.Request) -> httpx.Response:
         if request.headers.get("Zotero-API-Key") != self.local_key:
             return self._resp(401, text="API key required")
-        body = json.loads(request.content or b"null")
+        try:
+            body = json.loads(request.content or b"null")
+        except ValueError:  # Formular (z. B. Datei-Upload /items/KEY/file): nicht nachgebaut → 400 unten
+            body = None
         self.writes.append({"method": request.method, "path": request.url.path, "body": body})
         path = request.url.path
         if request.method == "POST" and path.endswith("/items"):

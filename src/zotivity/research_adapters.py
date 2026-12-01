@@ -35,7 +35,7 @@ from zotivity.research.ports import KEY_NCBI, KEY_OPENALEX, KEY_SEMANTICSCHOLAR,
 from zotivity.research.service import ResearchConfig, ResearchService
 from zotivity.research.store import Store
 from zotivity.research.zotero_web import ZoteroWebPort
-from zotivity.zotero import ZoteroAuthRequired, ZoteroClient, ZoteroError
+from zotivity.zotero import ZoteroAuthRequired, ZoteroClient, ZoteroError, ZoteroNotFound
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,8 @@ def _zotero_errors():
         yield
     except ZoteroAuthRequired as e:
         raise ZoteroWriteRefused(tr(str(e)), "zotero_auth") from None
+    except ZoteroNotFound as e:
+        raise SourceError(tr(str(e)), 404) from None
     except ZoteroError as e:
         raise SourceError(tr(str(e))) from None
 

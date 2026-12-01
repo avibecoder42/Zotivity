@@ -22,9 +22,10 @@ jeweiligen Dienst gelten dessen Bedingungen und Datenschutzerklärung.
   gespeicherter Schlüssel an die gewählten Datenbanken (z. B. PubMed, OpenAlex, Semantic Scholar, Crossref,
   Europe PMC, ERIC, EconBiz, arXiv, OSF, swisscovery). Der Knopf «Testen» bei einem Schlüssel schickt eine kleine
   Probeanfrage an den Dienst.
-- **Volltexte suchen** (Recherche → Volltexte) und die Übergabe mit «Angaben vorher vervollständigen»: Titel, Jahr
-  und DOI der Texte gehen an OpenAlex, Crossref, Semantic Scholar, Europe PMC und ERIC; freie PDF-Fassungen lädt
-  Zotivity von den genannten Verlags- und Repositorienservern. Ihr Server sieht dabei deine IP-Adresse.
+- **Volltexte suchen** (Recherche → Volltexte, Index → Texte im Korpus → Ohne PDF) und die Übergabe mit «Angaben
+  vorher vervollständigen»: Titel, Jahr und DOI der Texte gehen an OpenAlex, Crossref, Semantic Scholar, Europe PMC
+  und ERIC; freie PDF-Fassungen lädt Zotivity von den genannten Verlags- und Repositorienservern. Ihr Server sieht
+  dabei deine IP-Adresse.
 - **Zotero-Web-API (api.zotero.org):** nur, wenn du dafür einen Schlüssel speicherst.
 - **Hugging Face:** nur, wenn du ein Embedding-Modell herunterlädst oder nach einem suchst.
 - **Abbildungen:** nur, wenn du sie unter Einstellungen → Index einschaltest und «Beschreiben» wählst (auch «Abbildung

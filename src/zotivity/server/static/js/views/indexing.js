@@ -266,6 +266,64 @@ function docList(title, entries, kind, open, extra = null) {
       : h('p', { class: 'muted small pad-x' }, f ? t('Keine Treffer für den Filter.') : t('Keine.')));
 }
 
+// Einträge ohne PDF: „Volltexte suchen“ ergänzt fehlende DOI, lässt Zotero selbst suchen (Hochschulzugang) und hängt
+// geprüfte freie Fassungen an. Braucht die Schreibfreigabe in Zotero – fehlt sie, fragt Zotero einmal nach.
+async function findFulltexts(c, again) {
+  const s = st();
+  const start = () => api.post(`/api/corpora/${c.id}/fulltexts`, { again });
+  let job;
+  try {
+    job = await start();
+  } catch (e) {
+    if (e.kind !== 'zotero_auth') { toast(e.message || String(e), 'error', 8000); return; }
+    toast(t('Bitte den Schreibzugriff in Zotero bestätigen …'), 'info');
+    const r = await run(() => api.post('/api/zotero/authorize')).catch(() => null);
+    if (!r || !r.authorized) { toast(t('Schreibzugriff wurde in Zotero nicht freigegeben.'), 'warning'); return; }
+    job = await run(start).catch(() => null);
+    if (!job) return;
+  }
+  s.ftJob = job.id; s.noFileOpen = true; update();
+  const done = await watchJob(job.id, () => update());
+  s.ftJob = null;
+  toast(done.message || done.phase || t('Fertig'), { done: 'success', cancelled: 'info' }[done.status] || 'error', 8000);
+  refreshDocs(); loadCorpora();
+  update();
+}
+
+function noFileList(c, entries) {
+  const s = st();
+  const f = s.docsFilter.trim().toLowerCase();
+  const shown = f ? entries.filter(e => `${e.title} ${e.creators} ${e.year || ''}`.toLowerCase().includes(f)) : entries;
+  const open = entries.filter(e => !e.find).length;
+  const tried = entries.filter(e => e.find && !e.find.found).length;
+  const job = s.ftJob != null ? state.jobs[s.ftJob] : null;
+  const busy = !!s.ftJob;
+  const result = e => !e.find ? null
+    : e.find.found ? h('div', { class: 'doc-item-sub ok-text' }, t('PDF angehängt (über {s}) – wird beim nächsten Lauf gelesen', { s: e.find.source }))
+      : h('div', { class: 'doc-item-error' }, `${t('Nicht gefunden')}: ${e.find.note || ''}`);
+  return h('details', { class: ['doc-group', 'doc-group-no_file'], open: !!s.noFileOpen, ontoggle: e => { s.noFileOpen = e.target.open; } },
+    h('summary', { title: t('Einträge ohne PDF oder andere lesbare Datei: im Index nur mit Titel und Abstract.') },
+      h('span', { class: 'doc-group-title' }, t('Ohne PDF (nur Angaben)')), badge(fmtInt(entries.length), 'neutral')),
+    entries.length ? h('div', { class: 'stack-sm pad-x' },
+      h('p', { class: 'muted small' }, t('Volltexte suchen: fehlende DOI ergänzen, Zotero selbst suchen lassen (Verlage mit Hochschulzugang, VPN) und geprüfte freie Fassungen anhängen. Bezahlschranken und Bot-Schutz werden nicht umgangen. Gefundene PDFs liest der nächste Indexierlauf.')),
+      busy ? h('div', { class: 'row nowrap small' }, spinner(14),
+        h('span', { class: 'grow' }, job ? `${job.message || job.phase || ''}${job.total ? ` (${fmtInt(job.done)}/${fmtInt(job.total)})` : ''}` : t('Startet …')),
+        job && btn(t('Abbrechen'), { size: 'sm', kind: 'ghost', icon: 'x', onClick: () => api.post(`/api/jobs/${job.id}/cancel`).catch(() => {}) }))
+        : h('div', { class: 'row wrap' },
+          open ? btn(t('Volltexte suchen ({n})', { n: fmtInt(open) }), { size: 'sm', kind: 'primary', icon: 'search',
+            disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'), onClick: () => findFulltexts(c, false) }) : null,
+          tried ? btn(t('Nochmals suchen ({n})', { n: fmtInt(tried) }), { size: 'sm', icon: 'refresh',
+            title: t('Die erfolglos versuchten Einträge nochmals suchen, z. B. mit VPN oder nach dem Eintragen einer DOI.'),
+            disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'), onClick: () => findFulltexts(c, true) }) : null)) : null,
+    shown.length ? h('div', { class: 'doc-items' }, shown.slice(0, 500).map(e => h('div', { key: `${e.lib}:${e.item_key}`, class: 'doc-item' },
+      h('a', { href: e.select, class: 'doc-item-main', title: t('In Zotero zeigen') },
+        h('span', { class: 'doc-item-title' }, e.title),
+        h('span', { class: 'doc-item-sub' }, [e.creators, e.year].filter(Boolean).join(' · ') || e.citation, e.doi ? ` · DOI ${e.doi}` : '')),
+      result(e))),
+    shown.length > 500 ? h('p', { class: 'muted small pad-x' }, t('… und {n} weitere – Filter verwenden.', { n: fmtInt(shown.length - 500) })) : null)
+      : h('p', { class: 'muted small pad-x' }, f ? t('Keine Treffer für den Filter.') : t('Keine.')));
+}
+
 // Vorauswahl rechts: der Korpus des aktiven Projekts, dessen Texte zuletzt gelesen oder eingebettet wurden; sonst
 // der erste des Projekts mit Texten, sonst der erste mit Texten überhaupt (nicht ein leerer, nur weil er vorne steht)
 function defaultCorpus() {
@@ -321,6 +379,7 @@ function documentsPanel(running) {
       groups.to_embed.length ? docList(t('Einzubetten (für {m})', { m: d.model || '' }), groups.to_embed, 'to_embed', groups.to_embed.length < 200) : null,
       groups.refresh.length ? docList(t('Zu aktualisieren (durchsuchbar, wird neu gelesen)'), groups.refresh, 'refresh', false) : null,
       docList(d.model ? t('Indexiert (mit {m} durchsuchbar)', { m: d.model }) : t('Indexiert'), groups.indexed, 'indexed', true),
+      noFileList(c, d.no_file || []),
     ]),
     splitter('index', { def: INDEX_PANE, min: 260, max: 760, side: 'right' }));
 }

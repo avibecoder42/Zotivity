@@ -33,6 +33,7 @@ from zotivity.embeddings import EmbeddingError, make_embedder
 from zotivity.embeddings.ollama import ollama_available, ollama_pull
 from zotivity.engine import Engine
 from zotivity.index import duplicates
+from zotivity.index import fulltexts as fulltexts_mod
 from zotivity.index.indexer import Indexer
 from zotivity.index.store import SearchFilter
 from zotivity.keystore import SecretStoreError, get_store
@@ -46,7 +47,7 @@ from zotivity.research.errors import ResearchError
 from zotivity import backup as backup_mod
 from zotivity.research.keycheck import check_key
 from zotivity.research.ports import KEY_ZOTERO_WEB
-from zotivity.research_adapters import RESEARCH_KEYS, build_research_service
+from zotivity.research_adapters import RESEARCH_KEYS, ZoteroClientPort, build_research_service
 from zotivity.retrieval import Searcher
 from zotivity.service import BackgroundScheduler, launcher_command
 from zotivity.settings import EmbeddingSettings, Settings
@@ -1020,9 +1021,38 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
                      else None}
             state = engine.store.doc_state(r["status"], coverage.get((r["lib"], r["key"])))
             groups[state if state in groups else "problems"].append(entry)
+        # Einträge ohne lesbare Datei: im Index nur mit Titel und Abstract – „Volltexte suchen“ hängt PDFs an
+        groups["no_file"] = []
+        for e in fulltexts_mod.missing(engine, indexer, cid):
+            it = e["item"]
+            groups["no_file"].append({
+                "lib": e["lib"], "item_key": e["item_key"], "title": it.get("title") or e["item_key"],
+                "citation": tr(author_year(it)), "creators": strip_bidi(it.get("creator_summary") or ""),
+                "year": it.get("year"), "doi": it.get("doi") or "", "select": zotero_select_url(e["lib"], e["item_key"]),
+                "find": {**e["find"], "note": tr(e["find"]["note"])} if e["find"] else None})
         for lst in groups.values():
             lst.sort(key=lambda e: (e["creators"].casefold(), e["year"] or 0, e["title"].casefold()))
         return {**groups, "model": emb.get("label")}
+
+    @app.post("/api/corpora/{cid}/fulltexts")
+    def corpus_find_fulltexts(cid: int, body: dict = Body(default={})):
+        """„Volltexte suchen“ für die Texte des Korpus ohne PDF (Hintergrundauftrag). again: erfolglos versuchte
+        nochmals. Braucht Zotero auf diesem Computer mit Schreibfreigabe (DOI eintragen, PDFs anhängen)."""
+        _corpus(cid)
+        if engine.jobs.running("index"):
+            raise HTTPException(409, "Während einer Indexierung nicht möglich – danach erneut versuchen.")
+        try:
+            writable = engine.zotero().has_write_access()
+        except ZoteroError as e:
+            raise HTTPException(409, str(e)) from e
+        if not writable:
+            return JSONResponse({"detail": tr("Schreibzugriff auf Zotero ist noch nicht freigegeben."),
+                                 "kind": "zotero_auth"}, status_code=409)
+        port = ZoteroClientPort(lambda: engine.zotero())
+        return job_or_409("fulltext", "Volltexte suchen",
+                          lambda job: fulltexts_mod.find(engine, indexer, port, research.finder(), job, cid,
+                                                         again=bool(body.get("again"))),
+                          group="fulltext")
 
     # -- Suche in der Zotero-Bibliothek (ohne Sprachmodell) ------------------------------------------------
     @app.post("/api/library/search")

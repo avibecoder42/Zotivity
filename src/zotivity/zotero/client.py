@@ -42,6 +42,10 @@ class ZoteroAuthRequired(ZoteroError):
     """Schreibzugriff wurde (noch) nicht freigegeben."""
 
 
+class ZoteroNotFound(ZoteroError):
+    """Eintrag oder Adresse gibt es in Zotero nicht (HTTP 404), z. B. inzwischen gelöscht."""
+
+
 class PluginMissing(ZoteroError):
     """Das Zotivity-Plugin fehlt in Zotero oder ist zu alt für die gewünschte Funktion."""
 
@@ -177,7 +181,7 @@ class ZoteroClient:
     def _get_json(self, url: str, params: dict | None = None) -> Any:
         r = self._request("GET", url, params=params)
         if r.status_code == 404:
-            raise ZoteroError(f"Nicht gefunden: {url}")
+            raise ZoteroNotFound(f"Nicht gefunden: {url}")
         if r.status_code >= 400:
             raise ZoteroError(f"Zotero-Fehler {r.status_code}: {r.text[:300]}")
         return r.json()
@@ -485,15 +489,24 @@ class ZoteroClient:
         md5 = hashlib.md5(data).hexdigest()  # noqa: S324 - Prüfsumme, wie Zotero sie verlangt
         form = {"md5": md5, "filename": filename, "filesize": str(len(data)), "mtime": str(int(time.time() * 1000)),
                 "contentType": content_type}
-        auth = self._write("POST", f"/api/{lib}/items/{key}/file", data=form, headers={"If-None-Match": "*"}).json()
-        if not auth.get("exists"):
-            body = (auth.get("prefix") or "").encode("latin-1") + data + (auth.get("suffix") or "").encode("latin-1")
-            up = httpx.post(auth["url"], content=body, timeout=120,
-                            headers={"Content-Type": auth.get("contentType") or content_type})
-            if up.status_code >= 300:
-                raise ZoteroError(f"Hochladen der Datei fehlgeschlagen: HTTP {up.status_code}")
-            self._write("POST", f"/api/{lib}/items/{key}/file", data={"upload": auth["uploadKey"]},
-                        headers={"If-None-Match": "*"})
+        try:
+            auth = self._write("POST", f"/api/{lib}/items/{key}/file", data=form, headers={"If-None-Match": "*"}).json()
+            if not auth.get("exists"):
+                body = (auth.get("prefix") or "").encode("latin-1") + data + (auth.get("suffix") or "").encode("latin-1")
+                up = httpx.post(auth["url"], content=body, timeout=120,
+                                headers={"Content-Type": auth.get("contentType") or content_type})
+                if up.status_code >= 300:
+                    raise ZoteroError(f"Hochladen der Datei fehlgeschlagen: HTTP {up.status_code}")
+                self._write("POST", f"/api/{lib}/items/{key}/file", data={"upload": auth["uploadKey"]},
+                            headers={"If-None-Match": "*"})
+        except (ZoteroError, httpx.HTTPError, ValueError):
+            # Kein leerer Anhang ohne Datei zurücklassen (er sähe aus wie ein Volltext): in den Papierkorb
+            try:
+                self._write("PATCH", f"/api/{lib}/items/{key}", json={"deleted": 1},
+                            headers={"If-Unmodified-Since-Version": str(self.item(lib, key)["version"])})
+            except ZoteroError:
+                pass
+            raise
         path = self.file_path(lib, self.item(lib, key))
         if path is not None and path.is_file() and hashlib.md5(path.read_bytes()).hexdigest() != md5:  # noqa: S324
             raise ZoteroError("Die Datei liegt nach dem Hochladen anders bei Zotero.")
@@ -512,6 +525,7 @@ class ZoteroClient:
         refs = [f"{lib}:{k}" for k in keys]
         try:
             r = self._request("POST", "/zotivity/find-fulltext", json={"items": refs},
+                              headers={"Zotero-Server-ID": self.server_id},
                               timeout=httpx.Timeout(60.0 + 45.0 * len(refs), connect=5.0))
         except httpx.HTTPError as e:
             raise ZoteroError(f"Zotero antwortet nicht: {e}") from e

@@ -147,6 +147,10 @@ CREATE TABLE IF NOT EXISTS removed_items(
 CREATE TABLE IF NOT EXISTS duplicate_choices(
     work TEXT PRIMARY KEY, mode TEXT, lib TEXT, item_key TEXT, updated_at REAL
 );
+-- „Volltexte suchen“ für Korpus-Texte ohne PDF (index/fulltexts.py): letzter Versuch je Eintrag
+CREATE TABLE IF NOT EXISTS fulltext_finds(
+    lib TEXT, key TEXT, found INTEGER, source TEXT, url TEXT, note TEXT, at REAL, PRIMARY KEY(lib, key)
+);
 -- Verlauf der Indexierläufe (nur Läufe mit Arbeit, Fehler oder Abbruch; reine Prüfungen nicht)
 CREATE TABLE IF NOT EXISTS index_runs(
     id INTEGER PRIMARY KEY, started_at REAL, finished_at REAL, status TEXT, trigger TEXT, title TEXT,
@@ -510,6 +514,23 @@ class Store:
             for row in self.con.execute(f"SELECT * FROM items WHERE {q}", params):
                 out[(row["lib"], row["key"])] = _item_row(row)
         return out
+
+    # -- Volltexte suchen (Texte ohne PDF) ---------------------------------------------------------------------------
+    def fulltext_finds(self, keys: Iterable[tuple[str, str]] | None = None) -> dict[tuple[str, str], dict]:
+        """Letzter Versuch je Eintrag; keys: nur diese (sonst alle)."""
+        rows = self.con.execute("SELECT * FROM fulltext_finds").fetchall()
+        wanted = set(keys) if keys is not None else None
+        return {(r["lib"], r["key"]): dict(r) for r in rows if wanted is None or (r["lib"], r["key"]) in wanted}
+
+    def set_fulltext_find(self, lib: str, key: str, found: bool, source: str = "", url: str = "", note: str = "") -> None:
+        with self.write() as con:
+            con.execute("INSERT OR REPLACE INTO fulltext_finds VALUES(?,?,?,?,?,?,?)",
+                        (lib, key, int(bool(found)), source, url, note, time.time()))
+
+    def forget_fulltext_finds(self, keys: Iterable[tuple[str, str]]) -> None:
+        """„Nochmals suchen“: diese Einträge gelten wieder als nicht versucht."""
+        with self.write() as con:
+            con.executemany("DELETE FROM fulltext_finds WHERE lib=? AND key=?", list(keys))
 
     _REMOVED_COLS = ("lib", "key", "item_type", "title", "creators", "creator_summary", "year", "date", "publication",
                      "doi", "data")

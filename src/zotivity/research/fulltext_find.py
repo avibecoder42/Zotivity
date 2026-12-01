@@ -20,13 +20,16 @@ import difflib
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
 import httpx
 
 from . import __version__
+from .errors import ResearchError, SourceError
 from .http import Http
 
 OPENALEX = "https://api.openalex.org/works"
@@ -271,6 +274,107 @@ class Finder:
         if not out.notes:
             out.notes.append("keine freie Fassung bekannt" if doi else "ohne DOI keine freie Fassung auffindbar")
         return out
+
+
+# -- Ablauf je Eintrag (Recherche → Volltexte und Index → Texte ohne PDF) ---------------------------------------------
+@dataclass
+class Target:
+    """Ein Eintrag in Zotero, zu dem ein Volltext fehlt. ``ref``: Schlüssel des Aufrufers (Treffer-ID, (lib, key))."""
+    ref: object
+    lib: str
+    item_key: str
+    title: str = ""
+    year: int | None = None
+    doi: str = ""
+    url: str = ""
+
+
+@dataclass
+class Found:
+    """Ergebnis je Eintrag. source: Zotero, OpenAlex, …; "" = nicht gefunden. note: was unterwegs geschah bzw. warum
+    nichts gefunden wurde. doi_added: in Zotero ergänzte DOI. present: lag schon in Zotero."""
+    ref: object
+    found: bool
+    source: str = ""
+    url: str = ""
+    note: str = ""
+    doi_added: str = ""
+    present: bool = False
+
+
+def find_and_attach(port, finder: Finder, targets: Sequence[Target], *, zotero: bool = True,
+                    add_doi: bool = True) -> tuple[list[Found], str, Counter]:
+    """Je Eintrag: 1. DOI ergänzen (OpenAlex, Crossref; auch in Zotero eintragen), 2. Zotero selbst suchen lassen
+    (Hochschulzugang; braucht das Plugin, nur Zotero auf diesem Computer), 3. freie Fassungen suchen, prüfen und
+    anhängen. ``port``: ZoteroPort mit has_fulltext, item_data, set_doi, find_fulltext, attach_file.
+
+    Rückgabe: Ergebnisse (in der Reihenfolge der Einträge), Zustand der Zotero-Suche ("" = gesucht, "off" = abgewählt,
+    "web" = über die Web-API nicht möglich, "plugin" = Plugin fehlt oder ist zu alt) und Zählung für das Protokoll."""
+    counts: Counter = Counter()
+    results: dict[int, Found] = {}
+    prepared = []  # (Index, Eintrag, DOI, Zotero-Daten, Notiz)
+    for i, t in enumerate(targets):
+        try:
+            present = port.has_fulltext(t.lib, t.item_key)
+            zdata = {} if present else port.item_data(t.lib, t.item_key)
+        except SourceError as e:
+            # Eintrag inzwischen in Zotero gelöscht: vermerken und weiter (Zotero nicht erreichbar: Abbruch)
+            if e.http_status != 404:
+                raise
+            results[i] = Found(t.ref, False, "", "", "Eintrag in Zotero nicht mehr vorhanden")
+            counts["nicht gefunden"] += 1
+            continue
+        if present:  # inzwischen in Zotero ergänzt
+            results[i] = Found(t.ref, True, "Zotero", "", "lag schon in Zotero", present=True)
+            counts["vorhanden"] += 1
+            continue
+        doi = clean_doi(t.doi) or clean_doi(zdata.get("DOI"))
+        if not doi:
+            m = re.search(r"^\s*DOI:\s*(\S+)", zdata.get("extra") or "", re.IGNORECASE | re.MULTILINE)
+            doi = clean_doi(m.group(1)) if m else ""
+        note, added = "", ""
+        if not doi and add_doi:
+            doi, src = finder.find_doi(t.title or zdata.get("title") or "", t.year)
+            if doi:
+                port.set_doi(t.lib, t.item_key, doi)
+                note, added = f"DOI über {src} ergänzt", doi
+                counts["DOI ergänzt"] += 1
+        prepared.append((i, t, doi, zdata, note, added))
+
+    port_backend = getattr(port, "backend", "local")
+    zotero_state = "off" if not zotero else ("web" if port_backend != "local" else "")
+    if zotero and port_backend == "local" and prepared:
+        for lib in sorted({x[1].lib for x in prepared}):
+            group = [x for x in prepared if x[1].lib == lib]
+            res = port.find_fulltext(lib, [x[1].item_key for x in group])
+            if res is None:
+                zotero_state = "plugin"
+                break
+            for i, t, _, _, note, added in group:
+                if (res.get(t.item_key) or {}).get("found"):
+                    results[i] = Found(t.ref, True, "Zotero", "", note, added)
+                    counts["Zotero"] += 1
+
+    rest = [x for x in prepared if x[0] not in results]
+    with ThreadPoolExecutor(max_workers=4) as ex:  # verschiedene Server gleichzeitig, jeder höflich
+        outcomes = list(ex.map(lambda x: finder.free_pdf(
+            x[1].title or x[3].get("title") or "", x[2] or None,
+            eric_id(x[3].get("url"), x[3].get("archiveLocation"), x[3].get("extra"), x[1].url)), rest))
+    for (i, t, doi, zdata, note, added), out in zip(rest, outcomes):
+        if out.found:
+            try:
+                port.attach_file(t.lib, t.item_key, filename(zdata or {"title": t.title}), out.data, out.url)
+                results[i] = Found(t.ref, True, out.source, out.url, note, added)
+                counts[out.source] += 1
+                continue
+            except ResearchError as e:
+                out.notes.append(f"Anhängen fehlgeschlagen: {e}")
+        reason = "; ".join(x for x in [note, *out.notes] if x)
+        if zotero_state == "":
+            reason = "; ".join(x for x in ["Zotero: nichts gefunden", reason] if x)
+        results[i] = Found(t.ref, False, "", "", reason, added)
+        counts["nicht gefunden"] += 1
+    return [results[i] for i in range(len(targets))], zotero_state, counts
 
 
 def _year_ok(found, wanted) -> bool:

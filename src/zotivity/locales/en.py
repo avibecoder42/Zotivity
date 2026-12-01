@@ -242,6 +242,13 @@ MESSAGES: dict[str, str] = {
     # -- Abbildungen ---------------------------------------------------------------------------------
     "Abbildungen in eingelesenen PDFs suchen": "Search figures in already read PDFs",
     "Abbildungen beschreiben": "Describe figures",
+    "Volltexte suchen": "Find full texts",
+    "{a}–{b} von {n}": "{a}–{b} of {n}",
+    "Neue Anhänge aus Zotero holen": "Fetching new attachments from Zotero",
+    "{f} gefunden, {n} nicht gefunden": "{f} found, {n} not found",
+    "{f} gefunden, {n} nicht gefunden, {d} DOI ergänzt": "{f} found, {n} not found, {d} DOIs added",
+    "Zotero hat nicht selbst gesucht: Das Zotivity-Plugin fehlt in Zotero oder ist zu alt": "Zotero did not search itself: the Zotivity plugin is missing in Zotero or too old",
+    "Während einer Indexierung nicht möglich – danach erneut versuchen.": "Not possible during indexing – try again afterwards.",
     "Abbildungen suchen": "Searching figures",
     "{n} PDFs": "{n} PDFs",
     "{n} Abbildungen": "{n} figures",

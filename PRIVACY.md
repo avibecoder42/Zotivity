@@ -21,9 +21,10 @@ each service apply to the data you send there.
 - **Literature databases:** When you search, your queries (search terms, DOIs) and a stored key, if any, are sent to
   the databases you selected (e.g. PubMed, OpenAlex, Semantic Scholar, Crossref, Europe PMC, ERIC, EconBiz, arXiv,
   OSF, swisscovery). The "Test" button next to a key sends one small request to the service.
-- **Find full texts** (Database search → Full texts) and the handover with "Complete the details first": title,
-  year and DOI of the texts are sent to OpenAlex, Crossref, Semantic Scholar, Europe PMC and ERIC; open PDF
-  versions are downloaded from the publisher and repository servers they name, which see your IP address.
+- **Find full texts** (Database search → Full texts, Index → Texts in the corpus → No PDF) and the handover with
+  "Complete the details first": title, year and DOI of the texts are sent to OpenAlex, Crossref, Semantic Scholar,
+  Europe PMC and ERIC; open PDF versions are downloaded from the publisher and repository servers they name, which see
+  your IP address.
 - **Zotero web API (api.zotero.org):** only if you store a key for it.
 - **Hugging Face:** only when you download or search for an embedding model.
 - **Figures:** only if you switch them on under Settings → Index and choose "Describe" (also "Describe the figure and
