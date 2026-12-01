@@ -2,6 +2,26 @@
 
 All notable changes, newest first.
 
+## 1.3.3 – 2026-12-01
+
+### Added
+- **Database search: German-language literature and a fair order.** Screening and AI suggestions take the sources in
+  turn instead of in import order, so a run stopped early covers all of them. Pool, screening and the AI run can be
+  limited to a language; the pool lists the languages with counts and turns the choice into a prefilter with one
+  click, and the language prefilter can be edited and added. Search strings in OpenAlex, PubMed, Europe PMC and
+  swisscovery take a language limit, and **DE** adds a second query for German hits only. Runs that fetched only the
+  most relevant hits ("200 of 20,838") are flagged with suggestions; swisscovery warns about very short terms like
+  "KI" or "AI"; chosen German-language databases without an interface (FIS Bildung, SSOAR, now also peDOCS) come with
+  a note on how to export RIS.
+- **Figures: re-describe with image.** Descriptions made without an image can be described again with the image,
+  after an estimate; the previous one stays if the model does not take images.
+
+### Fixed
+- **Reasoning effort a server does not know** (e.g. "medium" on some OpenAI-compatible servers) is now replaced by the
+  next allowed value instead of being dropped, remembered per server and model; the settings no longer offer it.
+- Ask: a saved answer no longer shows "not described yet" for a figure that has been described since.
+- Messages with a count of texts use the singular for one ("1 text is waiting to be indexed").
+
 ## 1.3.2 – 2026-12-01
 
 ### Added
@@ -21,24 +41,9 @@ All notable changes, newest first.
   through the plugin, attach checked open versions – as a background job with progress and Stop. The reason is shown
   for every text not found; "Search again" repeats them. PDFs found appear under Open and are read in the next run.
 
-- **Database search: German-language literature and a fair order.** Screening and AI suggestions take the sources in
-  turn instead of in import order, so a run stopped early covers all of them. Pool, screening and the AI run can be
-  limited to a language; the pool lists the languages with counts and turns the choice into a prefilter with one
-  click, and the language prefilter can be edited and added. Search strings in OpenAlex, PubMed, Europe PMC and
-  swisscovery take a language limit, and **DE** adds a second query for German hits only. Runs that fetched only the
-  most relevant hits ("200 of 20,838") are flagged with suggestions; swisscovery warns about very short terms like
-  "KI" or "AI"; chosen German-language databases without an interface (FIS Bildung, SSOAR, now also peDOCS) come with
-  a note on how to export RIS.
-- **Figures: re-describe with image.** Descriptions made without an image can be described again with the image,
-  after an estimate; the previous one stays if the model does not take images.
-
 ### Fixed
 - Find full texts: a text deleted in Zotero in the meantime no longer stops the search, and a failed upload no
   longer leaves an empty "Full Text PDF" attachment behind (it goes to the trash).
-- **Reasoning effort a server does not know** (e.g. "medium" on some OpenAI-compatible servers) is now replaced by the
-  next allowed value instead of being dropped, remembered per server and model; the settings no longer offer it.
-- Ask: a saved answer no longer shows "not described yet" for a figure that has been described since.
-- Messages with a count of texts use the singular for one ("1 text is waiting to be indexed").
 
 ## 1.3.1 – 2026-11-30
 
