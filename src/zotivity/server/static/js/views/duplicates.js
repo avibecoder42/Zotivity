@@ -4,7 +4,7 @@
 // sich jede Wahl ändern, auch für einen ganzen Korpus, unter Einstellungen → Index die Regel einstellen. Läufe ohne
 // Rückfrage (Hintergrund, Zotero) wählen nach der Regel.
 import { h } from '../core/vdom.js';
-import { state, update, ui, run, toast, openModal, closeModal, saveSettings, loadCorpora, setBeforeIndexHandler, submitIndexRun } from '../core/store.js';
+import { state, update, ui, run, toast, openModal, closeModal, saveSettings, loadCorpora, addBeforeIndexHandler, submitIndexRun } from '../core/store.js';
 import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { btn, card, foldCard, toggle, checkbox, select, field } from '../ui/components.js';
@@ -134,7 +134,7 @@ async function askBeforeIndex(path, body) {
   }
   return r.groups.length ? openDuplicatesDialog(r) : true;
 }
-setBeforeIndexHandler(askBeforeIndex);
+addBeforeIndexHandler(askBeforeIndex);
 
 // ------------------------------------------------------------------ Index → Dubletten
 async function choose(g, v) {

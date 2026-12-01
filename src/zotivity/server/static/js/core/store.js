@@ -92,14 +92,15 @@ let catalogSyncedAt = null;
 export function trackIndexJob(id) { runningIndexJobs.add(id); }
 
 // Vor einem Lauf von Hand (registriert in duplicates.js): neue Dubletten im Umfang abfragen; false = abgebrochen
-let beforeIndexHandler = null;
-export function setBeforeIndexHandler(fn) { beforeIndexHandler = fn; }
+// Rückfragen vor einem Lauf von Hand (Dubletten, Scans): der Reihe nach; eine abgebrochene beendet den Start
+const beforeIndexHandlers = [];
+export function addBeforeIndexHandler(fn) { beforeIndexHandlers.push(fn); }
 
 // Indexierlauf starten. Läuft schon einer, reiht der Dienst den neuen in die Warteschlange ein (Antwort „queued“):
 // dann Hinweis statt Fehlermeldung. Ergebnis: der gestartete Auftrag, null (wartet) oder false (abgebrochen).
 // Die Rückfrage zu Dubletten kommt beim Klick – ein wartender Lauf unterbricht später nie.
 export async function submitIndexRun(path, body = {}) {
-  if (beforeIndexHandler && !(await beforeIndexHandler(path, body))) return false;
+  for (const fn of beforeIndexHandlers) if (!(await fn(path, body))) return false;
   const r = await run(() => api.post(path, body));
   if (r.queued) {
     const show = state.view === 'index' ? null : { label: t('Anzeigen'), onClick: () => { state.view = 'index'; update(); } };
@@ -135,6 +136,13 @@ export function retryProblems(corpusId) {
   return submitIndexRun(corpusId ? `/api/corpora/${corpusId}/index` : '/api/index/run', { retry_errors: true });
 }
 
+// Texte „ohne Text“ sind meist Scans: Texterkennung einschalten und sie (mit den Texten mit Fehler) neu lesen
+export const ocrOn = () => !!(state.settings && state.settings.indexing && state.settings.indexing.ocr);
+export async function enableOcrAndRetry(corpusId) {
+  if (!ocrOn()) await saveSettings({ indexing: { ocr: true } });
+  return retryProblems(corpusId);
+}
+
 function notifyIndexDone(j) {
   const c = j.counters || {};
   const n = c.docs_done || 0;
@@ -145,10 +153,14 @@ function notifyIndexDone(j) {
   if (j.status !== 'done') return;
   // Texte mit Fehler oder ohne Text im Bereich liest ein normaler Lauf nicht neu: sagen und „Erneut versuchen“ anbieten
   const open = (c.open_errors || 0) + (c.open_no_text || 0);
-  const retry = open ? { label: t('Erneut versuchen'), onClick: () => retryProblems(c.corpus_id) } : null;
+  // Ohne Text und Texterkennung aus: einschalten und neu lesen anbieten – auch nach Läufen im Hintergrund
+  const scans = !ocrOn() && (c.open_no_text || 0) > 0;
+  const retry = scans ? { label: t('Texterkennung einschalten und neu lesen'), onClick: () => enableOcrAndRetry(c.corpus_id) }
+    : open ? { label: t('Erneut versuchen'), onClick: () => retryProblems(c.corpus_id) } : null;
+  const scanNote = scans ? ' ' + t('Ohne Text sind meist Scans; die Texterkennung ist aus.') : '';
   if (!n && !chunks) {
     if (c.trigger !== 'background') {
-      if (open) toast(t('Alle übrigen Texte sind aktuell. Nicht erneut gelesen – mit Fehler oder ohne Text: {n}.', { n: fmtInt(open) }), 'warning', 12000, retry);
+      if (open) toast(t('Alle übrigen Texte sind aktuell. Nicht erneut gelesen – mit Fehler oder ohne Text: {n}.', { n: fmtInt(open) }) + scanNote, 'warning', 12000, retry);
       else toast(t('Alle Texte sind aktuell.'), 'success', 4000);
     }
     return;
@@ -158,8 +170,9 @@ function notifyIndexDone(j) {
   const text = c.stopped ? c.stopped
     : embedOnly ? t('Einbetten fertig: {t} für {m} eingebettet ({c} Abschnitte).', { t: nTexts(c.embedded_docs), m: c.model || '', c: fmtInt(chunks) })
       : t('Indexierung fertig: {t} verarbeitet, {c} Abschnitte eingebettet.', { t: nTexts(n), c: fmtInt(chunks) })
-        + (p ? ' ' + t('Davon ohne Text oder mit Fehler: {p}.', { p }) : '');
-  toast(text, p || open ? 'warning' : 'success', 9000, c.trigger !== 'background' && retry ? retry : state.view === 'index' ? null : show);
+        + (p ? ' ' + t('Davon ohne Text oder mit Fehler: {p}.', { p }) : '') + scanNote;
+  const action = retry && (c.trigger !== 'background' || scans) ? retry : state.view === 'index' ? null : show;
+  toast(text, p || open ? 'warning' : 'success', scans ? 15000 : 9000, action);
 }
 
 export async function loadStatus() {

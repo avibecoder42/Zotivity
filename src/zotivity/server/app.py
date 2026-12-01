@@ -34,6 +34,7 @@ from zotivity.embeddings.ollama import ollama_available, ollama_pull
 from zotivity.engine import Engine
 from zotivity.index import duplicates
 from zotivity.index import fulltexts as fulltexts_mod
+from zotivity.index import scans as scans_mod
 from zotivity.index.indexer import Indexer
 from zotivity.index.store import SearchFilter
 from zotivity.keystore import SecretStoreError, get_store
@@ -1762,6 +1763,16 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
     def index_run_dismiss(run_id: int):
         engine.store.dismiss_index_run(run_id)
         return {"dismissed": run_id}
+
+    @app.get("/api/index/scan-check")
+    def index_scan_check(corpus_id: int | None = None):
+        """Vor einem Lauf von Hand: offene PDFs im Bereich auf Scans ohne Textebene prüfen – nur bei ausgeschalteter
+        Texterkennung (sonst gibt es nichts zu fragen)."""
+        if corpus_id is not None:
+            _corpus(corpus_id)
+        if engine.settings.indexing.ocr:
+            return {"ocr": True, "pending": 0, "checked": 0, "unchecked": 0, "scans": [], "pages": 0, "minutes": 0}
+        return scans_mod.check(engine, indexer, corpus_id)
 
     @app.get("/api/index/errors")
     def index_errors():

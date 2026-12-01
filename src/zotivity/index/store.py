@@ -151,6 +151,10 @@ CREATE TABLE IF NOT EXISTS duplicate_choices(
 CREATE TABLE IF NOT EXISTS fulltext_finds(
     lib TEXT, key TEXT, found INTEGER, source TEXT, url TEXT, note TEXT, at REAL, PRIMARY KEY(lib, key)
 );
+-- Vorprüfung auf Scans (index/scans.py): Ergebnis je Anhang und Fassung der Datei (md5 laut Zotero)
+CREATE TABLE IF NOT EXISTS scan_probes(
+    lib TEXT, key TEXT, md5 TEXT, pages INTEGER, scan INTEGER, at REAL, PRIMARY KEY(lib, key)
+);
 -- Verlauf der Indexierläufe (nur Läufe mit Arbeit, Fehler oder Abbruch; reine Prüfungen nicht)
 CREATE TABLE IF NOT EXISTS index_runs(
     id INTEGER PRIMARY KEY, started_at REAL, finished_at REAL, status TEXT, trigger TEXT, title TEXT,
@@ -526,6 +530,16 @@ class Store:
         with self.write() as con:
             con.execute("INSERT OR REPLACE INTO fulltext_finds VALUES(?,?,?,?,?,?,?)",
                         (lib, key, int(bool(found)), source, url, note, time.time()))
+
+    def scan_probes(self) -> dict[tuple[str, str], dict]:
+        return {(r["lib"], r["key"]): dict(r) for r in self.con.execute("SELECT * FROM scan_probes")}
+
+    def set_scan_probes(self, rows: list[tuple[str, str, str, int, bool]]) -> None:
+        """rows: (lib, key, md5, Seiten, Scan?)."""
+        now = time.time()
+        with self.write() as con:
+            con.executemany("INSERT OR REPLACE INTO scan_probes VALUES(?,?,?,?,?,?)",
+                            [(lib, key, md5 or "", pages, int(bool(scan)), now) for lib, key, md5, pages, scan in rows])
 
     def forget_fulltext_finds(self, keys: Iterable[tuple[str, str]]) -> None:
         """„Nochmals suchen“: diese Einträge gelten wieder als nicht versucht."""

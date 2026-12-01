@@ -642,6 +642,7 @@ const ADVANCED = () => [
   ] },
   { id: 'indexing', title: t('Einlesen'), icon: 'index', fields: [
     ['indexing.ocr', t('Texterkennung (OCR) für Scans'), 'bool', { help: t('Für Scans ohne Textebene. Tesseract ist eingebaut (Deutsch und Englisch); rund 2 Sekunden je Seite.') }],
+    ['indexing.ask_scans', t('Vor dem Indexieren auf Scans prüfen'), 'bool', { help: t('Ist die Texterkennung aus, prüft ein Lauf von Hand die offenen PDFs kurz und fragt, ob sie eingeschaltet werden soll.') }],
     ['indexing.ocr_languages', t('OCR-Sprachen'), 'text', { help: t('Tesseract-Kürzel, z. B. deu+eng. Eingebaut sind deu und eng; für weitere Sprachen eine eigene Tesseract-Installation mit diesen Sprachdaten.') }],
     ['indexing.min_chars_per_page', t('Zeichen je Seite, ab denen Text vorhanden ist'), 'int', { min: 0, max: 5000 }],
     ['indexing.max_pages_per_document', t('Max. Seiten je Dokument'), 'int', { min: 1, max: 100000 }],

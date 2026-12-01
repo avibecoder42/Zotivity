@@ -2,7 +2,7 @@
 // Rechts: die Texte des gewählten Korpus (indexiert, offen, Probleme), anklickbar nach Zotero.
 import { h } from '../core/vdom.js';
 import { state, update, ui, toast, run, confirmDialog, saveSettings, loadCorpora, loadSetup, loadStatus, watchJob, runningJob, submitIndexRun,
-  moveQueued, removeQueued } from '../core/store.js';
+  moveQueued, removeQueued, enableOcrAndRetry, ocrOn, retryProblems } from '../core/store.js';
 import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
@@ -12,6 +12,7 @@ import { navigate, viewHeader } from './shell.js';
 import { indexCorpus, retryCorpus } from './corpora.js';
 import { startEmbedding } from './embedmodels.js';
 import { duplicatesCard, resetDuplicates } from './duplicates.js';
+import './scancheck.js';  // Rückfrage vor dem Lauf, wenn offene PDFs Scans sind und die Texterkennung aus ist
 
 const watched = new Set();
 const INDEX_PANE = 'clamp(320px, 24vw, 560px)';  // passt sich dem Fenster an, bis man die Leiste zieht
@@ -242,7 +243,20 @@ function askText(e) {
   navigate('ask');
 }
 
-function docList(title, entries, kind, open, extra = null) {
+// Texte „ohne Text“ (meist Scans): Texterkennung einschalten und neu lesen bzw., wenn sie an ist, einfach neu lesen
+function noTextActions(corpusId, n) {
+  if (!n) return null;
+  const on = ocrOn();
+  return h('div', { class: 'row wrap pad-x doc-actions' },
+    h('span', { class: 'muted small grow' }, on ? t('{n} ohne Text – mit Texterkennung neu lesen.', { n: fmtInt(n) })
+      : t('{n} ohne Text – meist Scans. Die Texterkennung ist aus.', { n: fmtInt(n) })),
+    btn(on ? t('Neu lesen') : t('Texterkennung einschalten und neu lesen'), { size: 'sm', icon: 'refresh', kind: on ? 'secondary' : 'primary',
+      disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'),
+      title: t('Liest die Texte ohne Text und die mit Fehler dieses Bereichs nochmals.'),
+      onClick: () => (on ? retryProblems(corpusId) : enableOcrAndRetry(corpusId)) }));
+}
+
+function docList(title, entries, kind, open, extra = null, actions = null) {
   const s = st();
   const f = s.docsFilter.trim().toLowerCase();
   const shown = f ? entries.filter(e => `${e.title} ${e.creators} ${e.year || ''}`.toLowerCase().includes(f)) : entries;
@@ -250,6 +264,7 @@ function docList(title, entries, kind, open, extra = null) {
   return h('details', { class: ['doc-group', `doc-group-${kind}`], open },
     h('summary', { title: kind === 'refresh' ? refreshHint() : kind === 'to_embed' ? embedHint() : kind === 'pending' ? openHint((s.docs && s.docs.model) || '') : null },
       h('span', { class: 'doc-group-title' }, title), badge(fmtInt(entries.length), badgeKind)),
+    actions,
     shown.length ? h('div', { class: 'doc-items' }, shown.slice(0, 500).map(e => h('div', { key: e.att_key, class: 'doc-item' },
       h('a', { href: e.select, class: 'doc-item-main', title: t('In Zotero zeigen') },
         h('span', { class: 'doc-item-title' }, kind === 'current' && extra ? [progressRing(extra.fraction, 13), ' ', e.title] : e.title),
@@ -375,7 +390,8 @@ function documentsPanel(running) {
       // Was noch zu tun ist, oben: Offen und Probleme, dann Einzubetten und Zu aktualisieren, zuletzt Indexiert
       groups.current.length ? docList(t('In Arbeit'), groups.current, 'current', true, curInfo) : null,
       docList(t('Offen (wird beim nächsten Lauf gelesen)'), groups.pending, 'pending', groups.pending.length > 0 && groups.pending.length < 200),
-      docList(t('Probleme (ohne Text oder Fehler)'), groups.problems, 'problems', groups.problems.length > 0),
+      docList(t('Probleme (ohne Text oder Fehler)'), groups.problems, 'problems', groups.problems.length > 0, null,
+        noTextActions(c.id, groups.problems.filter(e => e.status === 'no_text').length)),
       groups.to_embed.length ? docList(t('Einzubetten (für {m})', { m: d.model || '' }), groups.to_embed, 'to_embed', groups.to_embed.length < 200) : null,
       groups.refresh.length ? docList(t('Zu aktualisieren (durchsuchbar, wird neu gelesen)'), groups.refresh, 'refresh', false) : null,
       docList(d.model ? t('Indexiert (mit {m} durchsuchbar)', { m: d.model }) : t('Indexiert'), groups.indexed, 'indexed', true),
@@ -400,7 +416,10 @@ function errorsCard() {
         h('td', null, h('a', { href: `zotero://select/${e.lib.startsWith('users') ? 'library' : e.lib}/items/${e.parent}` }, e.title || e.key)),
         h('td', null, badge(statusText(e.status), e.status === 'no_text' ? 'warning' : 'danger')),
         h('td', { class: 'muted small' }, e.error || ''))))))),
-  { class: 'span-2', actions: btn(t('Erneut versuchen'), { size: 'sm', icon: 'refresh', title: queueHint(null), onClick: () => startAll({ retry_errors: true, sync: false }) }) });
+  { class: 'span-2', actions: h('div', { class: 'row nowrap' },
+    !ocrOn() && s.errors.some(e => e.status === 'no_text') ? btn(t('Texterkennung einschalten und neu lesen'), { size: 'sm', kind: 'primary', icon: 'refresh',
+      title: queueHint(t('Schaltet die Texterkennung ein und liest alle Texte ohne Text oder mit Fehler nochmals.')), onClick: () => enableOcrAndRetry(null) }) : null,
+    btn(t('Erneut versuchen'), { size: 'sm', icon: 'refresh', title: queueHint(null), onClick: () => startAll({ retry_errors: true, sync: false }) })) });
 }
 
 const hours = () => [{ value: '', label: t('jederzeit') }, ...Array.from({ length: 24 }, (_, i) => ({ value: String(i), label: `${String(i).padStart(2, '0')}:00` }))];

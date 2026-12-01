@@ -540,6 +540,37 @@ def _ocr_page(page, languages: str, tesseract: str) -> tuple[list[str], list[tup
     return texts, margin_candidates(positioned, height_pt)
 
 
+def scan_probe(path: str | Path, min_chars_per_page: int = 40) -> dict:
+    """Vorprüfung vor dem Indexieren: Ist die PDF ein Scan ohne Textebene? Gleiche Regel wie beim Einlesen (Zeichen je
+    Seite ohne wiederkehrende Kopf-/Fusszeilen), aber nur an einer Stichprobe: die ersten vier Seiten, eine aus der Mitte
+    und die letzte – ohne Texterkennung, wenige Millisekunden je Datei. Rückgabe {"pages": n, "scan": bool}."""
+    import pypdfium2 as pdfium
+
+    with _PDFIUM_LOCK:
+        try:
+            doc = pdfium.PdfDocument(str(path))
+        except pdfium.PdfiumError as e:
+            if "password" in str(e).lower():
+                return {"pages": 0, "scan": False}
+            raise
+        try:
+            n = len(doc)
+            sample = sorted({*range(min(n, 4)), n // 2, n - 1} - {-1}) if n else []
+            raw = []
+            for i in sample:
+                page = doc[i]
+                textpage = page.get_textpage()
+                try:
+                    raw.append(_page_blocks(page, textpage)[0])
+                finally:
+                    textpage.close()
+                    page.close()
+        finally:
+            doc.close()
+    total = sum(len(" ".join(b)) for b in _strip_running_heads(raw))
+    return {"pages": n, "scan": bool(sample and total / len(sample) < min_chars_per_page)}
+
+
 # ------------------------------------------------------------------------------------------------ PDF lesen
 def extract_pdf(
     path: Path,

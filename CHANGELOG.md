@@ -10,6 +10,12 @@ All notable changes, newest first.
   Switch it on under Settings → Expert → Reading; it takes about 2 seconds per page. For other languages, Zotivity
   uses your own Tesseract installation if it has all the chosen languages. Only the program and the libraries it
   loads are included, without debug data (27 MB instead of 122 MB); licences in `licenses/tesseract`.
+- **Scans are recognised before indexing.** If text recognition is off, a run started by hand first checks the open
+  PDFs for scans (a sample of pages per file, at most about 15 seconds, result kept per file) and asks whether to
+  switch text recognition on – with the number of pages and the approximate duration. "Do not ask again" turns
+  the check off (Settings → Expert → Reading). After a run with texts without text, the message offers "Switch on
+  text recognition and read again", as do the Problems group under Texts in the corpus and the card for texts
+  without text or with errors.
 - **Find full texts for corpus texts without a PDF** (Index → Texts in the corpus → "No PDF (metadata only)"): the
   same steps as in Database search → Full texts – add a missing DOI and enter it in Zotero, let Zotero search itself
   through the plugin, attach checked open versions – as a background job with progress and Stop. The reason is shown
