@@ -77,11 +77,19 @@ def licenses(target: str) -> None:
         for name in ("LICENSE-llama.cpp", "LICENSE-LLVM-OpenMP"):
             if (llama / name).exists():
                 shutil.copy2(llama / name, folder / name)
+    tess = ROOT / "build" / "vendor" / "tesseract"
+    if (tess / "licenses").exists():
+        # Tesseract mit seinen Bibliotheken: Liste mit Lizenzen und Quellen in tesseract/THIRD-PARTY.txt
+        shutil.copytree(tess / "licenses", dest / "tesseract", dirs_exist_ok=True)
+    tess_version = json.loads((ROOT / "packaging" / "tesseract.json").read_text(encoding="utf-8"))["version"]
     lines += ["", "Python " + sys.version.split()[0] + ": PSF License",
               "pypdfium2 / PDFium (PDF lesen): BSD-3-Clause oder Apache-2.0; PDFium: BSD-3-Clause mit den Lizenzen "
               "seiner Bestandteile (https://github.com/pypdfium2-team/pypdfium2, https://pdfium.googlesource.com/pdfium)",
               f"llama.cpp {llama_build} (eingebaute Embedding-Laufzeit): MIT (https://github.com/ggml-org/llama.cpp)",
               "LLVM OpenMP (libomp, Teil von llama.cpp): Apache-2.0 WITH LLVM-exception",
+              f"Tesseract {tess_version} (eingebaute Texterkennung) mit Sprachdaten tessdata_fast: Apache-2.0; "
+              "seine Bibliotheken (u. a. Leptonica, libtiff, OpenSSL, JBIG-KIT unter GPL-2.0-or-later, libiconv unter "
+              "LGPL-2.1-or-later) mit Lizenzen und Quellen in licenses/tesseract/THIRD-PARTY.txt",
               "citeproc-js 2.4.63 (Vorschau im CSL-Editor): CPAL-1.0 oder AGPL-3.0 "
               "(https://github.com/Juris-M/citeproc-js; Lizenztext in _internal/zotivity/server/static/vendor/citeproc)",
               "CSL-Sprachdateien (citation-style-language/locales): CC BY-SA 3.0",

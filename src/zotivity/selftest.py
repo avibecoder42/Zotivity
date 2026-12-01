@@ -191,6 +191,25 @@ def run(out_dir: str) -> int:
         assert benchmark.bench_set()["queries"], "Testsatz fehlt"
         return f"llama.cpp {version}, Katalog {cat.version} mit {len(cat.models)} Modellen"
 
+    def ocr():
+        """Mitgeliefertes Tesseract: startet (alle DLLs da), liest eine Seite auf Deutsch und Englisch (TSV)."""
+        import pypdfium2
+
+        from zotivity.extract import pdfmake
+        from zotivity.extract.pdf import _ocr_page, find_tesseract
+
+        exe = find_tesseract("deu+eng")
+        assert exe is not None, "Tesseract fehlt im Paket"
+        text = "Die Hochschule prüft künftig Übungen und Rückmeldungen. The university examines students. " * 4
+        doc = pypdfium2.PdfDocument(pdfmake.build([pdfmake.text_page(text)]))
+        try:
+            texts, _ = _ocr_page(doc[0], "deu+eng", exe)
+        finally:
+            doc.close()
+        joined = " ".join(texts)
+        assert "Hochschule" in joined and "Rückmeldungen" in joined and "university" in joined, joined[:200]
+        return f"{exe} – {len(joined.split())} Wörter erkannt"
+
     def llm_sdks():
         import anthropic
         import google.genai
@@ -206,6 +225,8 @@ def run(out_dir: str) -> int:
     step("Programmfenster (WebView2)", webview_backend)
     step("Sprachmodell-Bibliotheken", llm_sdks)
     step("Eingebaute Embedding-Laufzeit", embedding_runtime)
+    if sys.platform == "win32":
+        step("Texterkennung (Tesseract)", ocr)
     step("Sprachen und Export", languages_and_export)
     if "--no-window" not in sys.argv:
         step("Fenster öffnen", window)

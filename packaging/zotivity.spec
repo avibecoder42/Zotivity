@@ -22,6 +22,12 @@ if sys.platform == "win32":
     if not (LLAMA / "llama-server.exe").exists():
         raise SystemExit("llama.cpp fehlt – zuerst packaging/fetch_llama.py ausführen")
     datas.append((str(LLAMA), "llama"))
+# Eingebaute Texterkennung (packaging/fetch_tesseract.py): tesseract.exe mit DLLs und Sprachdaten, ebenfalls als Daten
+TESSERACT = ROOT / "build" / "vendor" / "tesseract"
+if sys.platform == "win32":
+    if not (TESSERACT / "tesseract.exe").exists():
+        raise SystemExit("Tesseract fehlt – zuerst packaging/fetch_tesseract.py ausführen")
+    datas.append((str(TESSERACT), "tesseract"))
 datas += collect_data_files("certifi")
 datas += collect_data_files("google.genai")
 # Pakete, die zur Laufzeit ihre eigene Version oder Einstiegspunkte lesen

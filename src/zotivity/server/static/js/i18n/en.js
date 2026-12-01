@@ -2788,4 +2788,6 @@ export default {
   'Während einer Indexierung nicht möglich.': 'Not possible during indexing.',
   'Nochmals suchen ({n})': 'Search again ({n})',
   'Die erfolglos versuchten Einträge nochmals suchen, z. B. mit VPN oder nach dem Eintragen einer DOI.': 'Search the unsuccessful items again, e.g. with VPN or after entering a DOI.',
+  'Für Scans ohne Textebene. Tesseract ist eingebaut (Deutsch und Englisch); rund 2 Sekunden je Seite.': 'For scans without a text layer. Tesseract is built in (German and English); about 2 seconds per page.',
+  'Tesseract-Kürzel, z. B. deu+eng. Eingebaut sind deu und eng; für weitere Sprachen eine eigene Tesseract-Installation mit diesen Sprachdaten.': 'Tesseract codes, e.g. deu+eng. Built in are deu and eng; for other languages, your own Tesseract installation with that language data.',
 };

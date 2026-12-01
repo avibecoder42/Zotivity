@@ -41,7 +41,7 @@ class IndexingSettings(BaseModel):
     max_pages_per_document: int = Field(3000, ge=1)
     # Falls Zotero bereits einen Volltext hat (z. B. HTML-Schnappschüsse), diesen nutzen
     use_zotero_fulltext_fallback: bool = True
-    # Texterkennung für Scans (benötigt eine Tesseract-Installation)
+    # Texterkennung für Scans (Tesseract ist in Zotivity für Windows eingebaut, mit Deutsch und Englisch)
     ocr: bool = False
     ocr_languages: str = "deu+eng"
     # Pause zwischen Dokumenten (Sekunden), damit der Rechner bedienbar bleibt

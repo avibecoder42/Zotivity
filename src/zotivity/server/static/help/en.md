@@ -255,7 +255,7 @@ These settings are under **Settings → Index**; the gear at the top of the Inde
 
 ### Texts without text or with errors
 
-"No text" usually means scans without a text layer. Remedy: enable text recognition (OCR) under **Settings → Expert → Reading** (requires a Tesseract installation: Zotivity looks for `tesseract.exe` on the path and under "Program Files\Tesseract-OCR") or save the PDF again with text recognition. Then click **Try again**.
+"No text" usually means scans without a text layer. Remedy: enable text recognition (OCR) under **Settings → Expert → Reading** or save the PDF again with text recognition. Then click **Try again**. Text recognition is built in (Tesseract with German and English) and takes about 2 seconds per page, so roughly 10 minutes for a 300-page book. For other languages (field **OCR languages**, e.g. `deu+fra`) you need your own Tesseract installation with that language data; Zotivity uses it if it has all the chosen languages (it looks for `tesseract.exe` on the path and under "Program Files\Tesseract-OCR").
 
 A normal run ("Index") does not read texts without text or with errors again – otherwise every run would retry the same files. If such texts remain in the scope of the run, the message at the end says so ("All other texts are up to date. Not read again – with errors or without text: 16.") and offers **Try again**. Other ways:
 

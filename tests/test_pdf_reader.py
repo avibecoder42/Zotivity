@@ -119,7 +119,7 @@ def test_ocr_with_tesseract_tsv(tmp_path, monkeypatch):
         rows.append(f"5\t1\t2\t1\t1\t1\t800\t2250\t40\t30\t95\t{40 + n}")  # Seitenzahl unten
         return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(rows).encode(), stderr=b"")
 
-    monkeypatch.setattr(reader, "find_tesseract", lambda: "tesseract.exe")
+    monkeypatch.setattr(reader, "find_tesseract", lambda *a: "tesseract.exe")
     monkeypatch.setattr(reader.subprocess, "run", fake_run)
     doc = extract_pdf(path, ocr=True, ocr_languages="deu")
     assert doc.method == "ocr" and not doc.needs_ocr and len(calls) == 4
@@ -133,9 +133,69 @@ def test_ocr_without_tesseract_says_so(tmp_path, monkeypatch):
     page.images.append((0, 0, 595, 842))
     path = tmp_path / "scan.pdf"
     path.write_bytes(pdfmake.build([page] * 2))
-    monkeypatch.setattr(reader, "find_tesseract", lambda: None)
+    monkeypatch.setattr(reader, "find_tesseract", lambda *a: None)
     doc = extract_pdf(path, ocr=True)
     assert doc.needs_ocr and any("Tesseract" in w for w in doc.warnings)
+
+
+def _tesseract_dir(folder, langs):
+    (folder / "tessdata").mkdir(parents=True)
+    (folder / "tesseract.exe").write_bytes(b"MZ")
+    for lang in langs:
+        (folder / "tessdata" / f"{lang}.traineddata").write_bytes(b"x")
+    return str(folder / "tesseract.exe")
+
+
+def test_find_tesseract_prefers_the_bundled_one(tmp_path, monkeypatch):
+    """Zuerst das mitgelieferte Tesseract (Deutsch, Englisch); eine eigene Installation nur, wenn ihr die gewählten
+    Sprachen nicht fehlen, dem mitgelieferten aber schon."""
+    bundled = _tesseract_dir(tmp_path / "bundled", ["deu", "eng"])
+    own = _tesseract_dir(tmp_path / "own", ["deu", "eng", "fra"])
+    monkeypatch.setattr(reader, "bundled_tesseract_dirs", lambda: [str(tmp_path / "bundled")])
+    monkeypatch.setattr(reader, "_TESSERACT_DIRS", (str(tmp_path / "own"),))
+    monkeypatch.setattr(reader.shutil, "which", lambda name: None)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    assert reader.find_tesseract("deu+eng") == bundled
+    assert reader.find_tesseract() == bundled
+    assert reader.find_tesseract("deu+fra") == own
+    assert reader.find_tesseract("ita") == bundled  # niemand hat es: das mitgelieferte meldet den Fehler selbst
+    monkeypatch.setattr(reader, "bundled_tesseract_dirs", lambda: [])
+    assert reader.find_tesseract("deu") == own
+
+
+def test_ocr_names_the_language_data_of_the_bundled_tesseract(tmp_path, monkeypatch):
+    exe = _tesseract_dir(tmp_path / "bundled", ["deu", "eng"])
+    page = pdfmake.Page()
+    page.images.append((0, 0, 595, 842))
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(pdfmake.build([page]))
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"level	page_num", stderr=b"")
+
+    monkeypatch.setattr(reader, "find_tesseract", lambda *a: exe)
+    monkeypatch.setattr(reader.subprocess, "run", fake_run)
+    extract_pdf(path, ocr=True)
+    cmd = calls[0]
+    assert cmd[cmd.index("--tessdata-dir") + 1] == str(tmp_path / "bundled" / "tessdata")
+
+
+@pytest.mark.skipif(not (Path(reader.bundled_tesseract_dirs()[-1]) / "tesseract.exe").is_file(),
+                    reason="Tesseract nicht geholt (packaging/fetch_tesseract.py)")
+def test_bundled_tesseract_reads_a_page():
+    """Mit dem echten, für den Build geholten Tesseract: eine Seite erkennen (TSV, Umlaute, zwei Sprachen)."""
+    import pypdfium2 as pdfium
+
+    text = "Die Hochschule prüft künftig Übungen und Rückmeldungen. The university examines students. " * 5
+    pdf = pdfium.PdfDocument(pdfmake.build([pdfmake.text_page(text)]))
+    try:
+        texts, _ = reader._ocr_page(pdf[0], "deu+eng", reader.find_tesseract("deu+eng"))
+    finally:
+        pdf.close()
+    joined = " ".join(texts)
+    assert "Hochschule" in joined and "Rückmeldungen" in joined and "university" in joined
 
 
 def test_epub_chapters_in_spine_order(tmp_path):

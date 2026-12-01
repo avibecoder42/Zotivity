@@ -256,7 +256,7 @@ Diese Einstellungen stehen unter **Einstellungen → Index**; das Zahnrad oben i
 
 ### Texte ohne Text oder mit Fehler
 
-„Ohne Text“ sind meist Scans ohne Textebene. Abhilfe: unter **Einstellungen → Experten → Einlesen** die Texterkennung (OCR) einschalten (benötigt eine Tesseract-Installation: Zotivity sucht `tesseract.exe` im Suchpfad und unter „Programme\Tesseract-OCR“) oder die PDF mit Texterkennung neu speichern. Danach **Erneut versuchen**.
+„Ohne Text“ sind meist Scans ohne Textebene. Abhilfe: unter **Einstellungen → Experten → Einlesen** die Texterkennung (OCR) einschalten oder die PDF mit Texterkennung neu speichern. Danach **Erneut versuchen**. Die Texterkennung ist eingebaut (Tesseract mit Deutsch und Englisch) und braucht rund 2 Sekunden je Seite; ein Buch mit 300 Seiten also etwa 10 Minuten. Für weitere Sprachen (Feld **OCR-Sprachen**, z. B. `deu+fra`) braucht es eine eigene Tesseract-Installation mit diesen Sprachdaten; Zotivity nimmt sie, wenn ihr keine der gewählten Sprachen fehlt (gesucht wird `tesseract.exe` im Suchpfad und unter „Programme\Tesseract-OCR“).
 
 Ein normaler Lauf („Indexieren“) liest Texte ohne Text oder mit Fehler nicht neu, sonst würde jeder Lauf dieselben Dateien erneut versuchen. Bleiben solche Texte im Bereich des Laufs, sagt die Meldung am Ende das („Alle übrigen Texte sind aktuell. Nicht erneut gelesen – mit Fehler oder ohne Text: 16.“) und bietet **Erneut versuchen** an. Weitere Wege:
 

@@ -444,19 +444,45 @@ OCR_DPI = 200
 _TESSERACT_DIRS = (r"C:\Program Files\Tesseract-OCR", r"C:\Program Files (x86)\Tesseract-OCR")
 
 
-def find_tesseract() -> str | None:
-    """tesseract.exe: im Suchpfad, im üblichen Installationsordner oder unter %LOCALAPPDATA%\\Programs."""
+def bundled_tesseract_dirs() -> list[str]:
+    """Ordner des mitgelieferten Tesseract (Zotivity für Windows, packaging/fetch_tesseract.py)."""
+    out = []
+    if os.environ.get("ZOTIVITY_TESSERACT_DIR"):
+        out.append(os.environ["ZOTIVITY_TESSERACT_DIR"])
+    if getattr(sys, "frozen", False):
+        out.append(os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(sys.executable)), "tesseract"))
+        out.append(os.path.join(os.path.dirname(sys.executable), "tesseract"))
+    # Entwicklung: von packaging/fetch_tesseract.py geholt
+    out.append(str(Path(__file__).resolve().parents[3] / "build" / "vendor" / "tesseract"))
+    return out
+
+
+def find_tesseract(languages: str = "") -> str | None:
+    """tesseract.exe: das mitgelieferte, sonst eines im Suchpfad, im üblichen Installationsordner oder unter
+    %LOCALAPPDATA%\\Programs. Fehlen dem mitgelieferten Sprachdaten für ``languages`` (z. B. „deu+fra“), hat aber eine
+    eigene Installation alle, gilt diese – mitgeliefert sind Deutsch und Englisch."""
+    candidates = [os.path.join(d, "tesseract.exe") for d in bundled_tesseract_dirs()]
     found = shutil.which("tesseract")
     if found:
-        return found
+        candidates.append(found)
     dirs = list(_TESSERACT_DIRS)
     if os.environ.get("LOCALAPPDATA"):
         dirs.append(os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Tesseract-OCR"))
-    for d in dirs:
-        exe = os.path.join(d, "tesseract.exe")
-        if os.path.isfile(exe):
+    candidates += [os.path.join(d, "tesseract.exe") for d in dirs]
+    candidates = [c for i, c in enumerate(candidates) if os.path.isfile(c) and c not in candidates[:i]]
+    wanted = [x for x in (languages or "").split("+") if x.strip()]
+    for exe in candidates:
+        data = _tessdata(exe)
+        if not wanted or (data and all(os.path.isfile(os.path.join(data, f"{x}.traineddata")) for x in wanted)):
             return exe
-    return None
+    return candidates[0] if candidates else None
+
+
+def _tessdata(exe: str) -> str | None:
+    """Sprachdaten neben tesseract.exe (mitgeliefert und Windows-Installer); ausdrücklich angegeben, damit eine
+    Umgebungsvariable TESSDATA_PREFIX einer anderen Installation nicht greift."""
+    d = os.path.join(os.path.dirname(exe), "tessdata")
+    return d if os.path.isdir(d) else None
 
 
 def _render_gray(page, dpi: int):
@@ -478,8 +504,10 @@ def _ocr_page(page, languages: str, tesseract: str) -> tuple[list[str], list[tup
         with os.fdopen(fd, "wb") as fh:
             fh.write(f"P5\n{arr.shape[1]} {arr.shape[0]}\n255\n".encode() + arr.tobytes())
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-        r = subprocess.run([tesseract, img, "stdout", "-l", languages or "deu+eng", "--psm", "3", "tsv"],
-                           capture_output=True, timeout=180, creationflags=flags)
+        data = _tessdata(tesseract)
+        cmd = [tesseract, img, "stdout", *(["--tessdata-dir", data] if data else []),
+               "-l", languages or "deu+eng", "--psm", "3", "tsv"]
+        r = subprocess.run(cmd, capture_output=True, timeout=180, creationflags=flags)
         if r.returncode != 0:
             raise RuntimeError((r.stderr or b"").decode("utf-8", "replace").strip()[:300] or "Tesseract-Fehler")
         tsv = r.stdout.decode("utf-8", "replace")
@@ -572,7 +600,7 @@ def extract_pdf(
             if scanned:
                 result.needs_ocr = True
                 if ocr:
-                    tess = find_tesseract()
+                    tess = find_tesseract(ocr_languages)
                     if not tess:
                         result.warnings.append("Texterkennung nicht möglich: Tesseract ist nicht installiert "
                                                "(tesseract.exe nicht gefunden)")

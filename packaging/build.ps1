@@ -40,6 +40,9 @@ if (-not $SkipTests) {
 # Eingebaute Embedding-Laufzeit (llama.cpp, feste Version mit Prüfsumme; Modelle werden nicht mitgeliefert)
 & $py (Join-Path $PSScriptRoot "fetch_llama.py")
 if ($LASTEXITCODE -ne 0) { throw "llama.cpp konnte nicht bereitgestellt werden" }
+# Eingebaute Texterkennung (Tesseract der UB Mannheim, feste Version mit Prüfsumme; Deutsch und Englisch)
+& $py (Join-Path $PSScriptRoot "fetch_tesseract.py")
+if ($LASTEXITCODE -ne 0) { throw "Tesseract konnte nicht bereitgestellt werden" }
 & $py -m PyInstaller --noconfirm --clean (Join-Path $PSScriptRoot "zotivity.spec") --distpath (Join-Path $root "dist") --workpath (Join-Path $root "build\pyinstaller")
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller fehlgeschlagen" }
 & $py (Join-Path $PSScriptRoot "build_tools.py") licenses (Join-Path $root "dist\Zotivity") | Out-Null

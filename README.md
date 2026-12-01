@@ -272,7 +272,7 @@ only embedded for the new model.
 - Texts are read in a separate process with a time limit – a broken PDF is marked as an error, indexing continues.
 - **Texts with errors** are not read again by every run; the run says how many remain and offers **Try again**
   (per corpus also via ↻ in the corpus list under Index). After an update they are read again once by themselves.
-  Scans without text: text recognition (OCR) with Tesseract, installed separately.
+  Scans without text: text recognition (OCR) with Tesseract, built into the Windows installer (German, English).
 - Short outages of the embedding service are bridged; the computer stays awake while indexing; disk space is checked.
 - Background mode in stages (time window, maximum texts per run), index backups, a queue for further runs.
 - **Duplicates:** the same work in several libraries is recognised by DOI or by title, first author and year; only one
@@ -404,7 +404,8 @@ and cite with page number and Zotero link.
 - **The built-in runtime does not start:** if a program file is missing (e.g. removed by a virus scanner), reinstall
   Zotivity. Loading errors of a model are in `Logs\llama-<model>.log`.
 - **Documents "without text":** scans without a text layer. Text recognition via *Settings → Expert → Reading → OCR*
-  (requires a Tesseract installation; Zotivity calls `tesseract.exe`) or add OCR to the PDFs beforehand.
+  (Tesseract is built in with German and English; for other languages your own Tesseract installation) or add OCR to
+  the PDFs beforehand.
 - **Texts with errors:** *Try again* in the message at the end of a run, ↻ next to *Index* in the corpus list, or
   the card *Texts without text or with errors* under Index. After an update they are read again once.
 - **Figures described without the image:** the chosen model must understand images (*Settings → Index → Figures*,

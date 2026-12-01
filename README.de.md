@@ -283,7 +283,8 @@ werden nicht neu gelesen, nur für das neue Modell eingebettet.
   Indexierung läuft weiter.
 - **Texte mit Fehler** liest nicht jeder Lauf neu; der Lauf sagt, wie viele offen sind, und bietet **Erneut
   versuchen** an (je Korpus auch über ↻ in der Korpusliste unter Index). Nach einem Update werden sie einmal von
-  selbst neu gelesen. Scans ohne Text: Texterkennung (OCR) mit Tesseract, separat installiert.
+  selbst neu gelesen. Scans ohne Text: Texterkennung (OCR) mit Tesseract, im Windows-Installer enthalten (Deutsch,
+  Englisch).
 - Kurze Ausfälle des Embedding-Dienstes werden überbrückt; der Rechner bleibt wach; der Speicherplatz wird geprüft.
 - Hintergrundmodus in Etappen (Zeitfenster, Höchstzahl Texte pro Lauf), Sicherungen des Index, Warteschlange.
 - **Dubletten:** Dasselbe Werk in mehreren Bibliotheken wird an der DOI bzw. an Titel, Erstautor/in und Jahr erkannt;
@@ -418,7 +419,8 @@ suchen und mit Seitenzahl und Zotero-Link zitieren.
 - **Eingebaute Laufzeit startet nicht:** Fehlt eine Programmdatei (z. B. von einem Virenscanner entfernt), Zotivity
   neu installieren. Ladefehler eines Modells stehen in `Logs\llama-<Modell>.log`.
 - **Dokumente «ohne Text»:** Scans ohne Textebene. Texterkennung über *Einstellungen → Experten → Einlesen → OCR*
-  (benötigt eine Tesseract-Installation; Zotivity ruft `tesseract.exe` auf) oder die PDFs vorher mit OCR versehen.
+  (Tesseract ist eingebaut, mit Deutsch und Englisch; für weitere Sprachen eine eigene Tesseract-Installation) oder die
+  PDFs vorher mit OCR versehen.
 - **Texte mit Fehler:** *Erneut versuchen* in der Meldung am Ende eines Laufs, ↻ neben *Indexieren* in der
   Korpusliste oder die Karte *Texte ohne Text oder mit Fehler* unter Index. Nach einem Update werden sie einmal neu
   gelesen.

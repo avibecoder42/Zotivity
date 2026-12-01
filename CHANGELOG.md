@@ -2,6 +2,23 @@
 
 All notable changes, newest first.
 
+## 1.3.2 – 2026-12-01
+
+### Added
+- **Text recognition (OCR) is built in.** The Windows installer now brings Tesseract 5.4.0 (build of UB Mannheim)
+  with German and English language data, so scans without a text layer can be read without installing anything.
+  Switch it on under Settings → Expert → Reading; it takes about 2 seconds per page. For other languages, Zotivity
+  uses your own Tesseract installation if it has all the chosen languages. Only the program and the libraries it
+  loads are included, without debug data (27 MB instead of 122 MB); licences in `licenses/tesseract`.
+- **Find full texts for corpus texts without a PDF** (Index → Texts in the corpus → "No PDF (metadata only)"): the
+  same steps as in Database search → Full texts – add a missing DOI and enter it in Zotero, let Zotero search itself
+  through the plugin, attach checked open versions – as a background job with progress and Stop. The reason is shown
+  for every text not found; "Search again" repeats them. PDFs found appear under Open and are read in the next run.
+
+### Fixed
+- Find full texts: a text deleted in Zotero in the meantime no longer stops the search, and a failed upload no
+  longer leaves an empty "Full Text PDF" attachment behind (it goes to the trash).
+
 ## 1.3.1 – 2026-11-30
 
 ### Added
