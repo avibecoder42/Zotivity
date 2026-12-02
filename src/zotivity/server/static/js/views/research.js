@@ -7,7 +7,7 @@ import { t } from '../core/i18n.js';
 import { fmtInt } from '../core/util.js';
 import { icon } from '../ui/icons.js';
 import { btn } from '../ui/components.js';
-import { R, rs, TABS, loadInfo, loadProjects, openProject, closeProject, openTab, tokenText, invalidate } from './research/common.js';
+import { R, rs, TABS, loadInfo, loadProjects, openProject, closeProject, openTab, tokenText, invalidate, flushSaves } from './research/common.js';
 import { projectList, projectTab, databasesTab } from './research/project.js';
 import { tabState, nextBar } from './research/guidance.js';
 import { foldersTab } from './research/folders.js';
@@ -62,7 +62,10 @@ function watchZotero() {
 export function researchView() {
   const s = rs();
   watchZotero();
-  if (s.projects && s.forProject !== state.projectId) {  // anderes Zotivity-Projekt: dessen Recherchen zeigen
+  // Anderes Zotivity-Projekt: die offene Recherche schliessen und dessen Recherchen zeigen. Auch wenn nur eine Recherche
+  // offen ist und die Liste fehlt (von der Projektseite aus geöffnet) – sonst bliebe die des alten Projekts stehen
+  if ((s.projects || s.pid) && s.forProject !== state.projectId) {
+    if (s.pid) flushSaves();  // noch nicht Gespeichertes der alten Recherche zuerst (die Anfragen nehmen ihre pid sofort mit)
     Object.assign(s, { projects: null, pid: null, project: null, queries: null, runs: null, pool: null, queue: null, plan: null,
       recall: null, flow: null, fulltext: null, stale: {}, failed: {} });
   }

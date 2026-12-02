@@ -173,6 +173,9 @@ export function openProject(pid, tab) {
     Object.assign(s, { pid, project: null, queries: null, runs: null, pool: null, queue: null, plan: null, recall: null, flow: null, fulltext: null, stale: {}, failed: {} });
     ui('rs-screen', {}).index = 0;
   }
+  // Die offene Recherche gehört zum aktiven Zotivity-Projekt: Wechselt es, schliesst researchView sie (auch wenn die
+  // Liste der Recherchen nicht geladen ist, etwa nach dem Öffnen von der Projektseite aus)
+  s.forProject = state.projectId;
   if (tab) s.tab = tab;
   try { localStorage.setItem('litsearch.project', String(pid || '')); } catch { /* privat */ }
   if (pid) run(() => loadProject(pid)).catch(() => {});
