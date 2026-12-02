@@ -135,7 +135,11 @@ def test_outdated_plugin_is_reported(client):
     client.get("/api/plugin/info?client=zotero-plugin&version=1.0.1")
     s = step()
     assert not s["done"] and "heisst jetzt Zotivity" in s["detail"] and "„ZotLLM“" in s["detail"]
+    # vor 1.3.1 sucht Zotero bei der Volltextsuche nicht selbst mit
     client.get("/api/plugin/info?client=zotero-plugin&version=1.1.0")
+    s = step()
+    assert not s["done"] and "Version 1.1.0 ist veraltet" in s["detail"] and "Volltextsuche" in s["detail"]
+    client.get("/api/plugin/info?client=zotero-plugin&version=1.3.1")
     assert step()["done"]
 
 

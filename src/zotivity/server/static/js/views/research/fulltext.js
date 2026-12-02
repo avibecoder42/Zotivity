@@ -9,6 +9,7 @@ import { t } from '../../core/i18n.js';
 import { fmtInt } from '../../core/util.js';
 import { btn, iconBtn, card, textInput, notice, badge, emptyState, spinner, checkbox } from '../../ui/components.js';
 import { icon } from '../../ui/icons.js';
+import { selfGetCard, pluginWarning } from '../selfget.js';
 import { R, rs, lazy, busy, isBusy, invalidate, loadingNote, refreshSummary, authorsShort, folderLabel, workspace, zoteroSelect } from './common.js';
 
 const STATES = {
@@ -140,6 +141,7 @@ function searchCard(data) {
         btn(find.open ? t('Fehlende suchen ({n})', { n: fmtInt(find.open) }) : t('Fehlende suchen'), { size: 'sm', kind: 'primary', icon: 'search', disabled: !find.open,
           why: t('Alle Texte mit Zotero-Eintrag haben einen Volltext oder wurden schon gesucht.'), onClick: () => findLoop(false) }),
         find.tried ? btn(t('Nochmals versuchen ({n})', { n: fmtInt(find.tried) }), { size: 'sm', kind: 'ghost', icon: 'refresh', onClick: () => findLoop(true) }) : null),
+    !st.running && find.open && st.zotero ? pluginWarning() : null,
     runLine ? h('div', { class: 'small' }, runLine) : null,
     st.zstate === 'plugin' ? notice('warning', t('Zotero konnte nicht selbst suchen: Das Zotivity-Plugin in Zotero fehlt oder ist zu alt. Unter Einstellungen → Zotero und Export „Plugin speichern“ und in Zotero neu installieren.')) : null,
     st.zstate === 'web' ? h('div', { class: 'muted small' }, t('Über die Web-API kann Zotero nicht selbst suchen; dafür „Zotero auf diesem Computer“ wählen.')) : null,
@@ -158,8 +160,11 @@ function sideCards(data) {
   const counts = data.counts || {};
   const total = data.items.length;
   const assessed = (counts.include || 0) + (counts.exclude || 0);
+  const selfGet = data.items.filter(it => it.find_at && !it.has_file && !it.found_via && it.found_url && !it.set_aside)
+    .map(it => ({ ref: it.id, title: it.title, url: it.found_url, note: it.find_note }));
   return [
     searchCard(data),
+    selfGetCard(selfGet, { context: 'research', pid: rs().pid }, () => refreshAll()),
     card(t('Stand'), 'check', h('div', { class: 'stack-sm' },
       h('div', { class: 'small' }, t('{a} von {b} Volltexten geprüft', { a: fmtInt(assessed), b: fmtInt(total) })),
       h('div', { class: 'rs-ft-filter' },

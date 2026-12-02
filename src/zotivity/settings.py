@@ -200,6 +200,14 @@ class BackupSettings(BaseModel):
     every_hours: int = Field(24, ge=0, le=720)
 
 
+class FulltextSettings(BaseModel):
+    # Liste «Selbst holen» der Volltextsuche: Seiten im normalen Browser öffnen und den Download-Ordner beobachten.
+    # Nur mit Bewilligung der Person – aus als Standard; die Oberfläche erklärt beim Einschalten, was geschieht.
+    browser: bool = False
+    # beobachteter Ordner für selbst geholte PDFs; "" = der Download-Ordner von Windows
+    downloads: str = ""
+
+
 class Settings(BaseModel):
     version: int = 2
     # Sprache der Oberfläche (Wörterbücher in static/js/i18n) und der KI-Ausgaben („auto“ = Sprache der Frage)
@@ -226,6 +234,7 @@ class Settings(BaseModel):
     review: ReviewSettings = Field(default_factory=ReviewSettings)
     server: ServerSettings = Field(default_factory=ServerSettings)
     backup: BackupSettings = Field(default_factory=BackupSettings)
+    fulltext: FulltextSettings = Field(default_factory=FulltextSettings)
     figures: FigureSettings = Field(default_factory=FigureSettings)
 
 

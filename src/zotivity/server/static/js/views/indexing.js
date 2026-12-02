@@ -12,6 +12,7 @@ import { navigate, viewHeader } from './shell.js';
 import { indexCorpus, retryCorpus } from './corpora.js';
 import { startEmbedding } from './embedmodels.js';
 import { duplicatesCard, resetDuplicates } from './duplicates.js';
+import { selfGetCard, pluginWarning } from './selfget.js';
 import './scancheck.js';  // Rückfrage vor dem Lauf, wenn offene PDFs Scans sind und die Texterkennung aus ist
 
 const watched = new Set();
@@ -329,7 +330,10 @@ function noFileList(c, entries) {
             disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'), onClick: () => findFulltexts(c, false) }) : null,
           tried ? btn(t('Nochmals suchen ({n})', { n: fmtInt(tried) }), { size: 'sm', icon: 'refresh',
             title: t('Die erfolglos versuchten Einträge nochmals suchen, z. B. mit VPN oder nach dem Eintragen einer DOI.'),
-            disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'), onClick: () => findFulltexts(c, true) }) : null)) : null,
+            disabled: !!runningJob('index'), why: t('Während einer Indexierung nicht möglich.'), onClick: () => findFulltexts(c, true) }) : null),
+      open && !busy ? pluginWarning() : null,
+      selfGetCard(entries.filter(e => e.find && !e.find.found && e.find.url).map(e => ({ ref: `${e.lib}|${e.item_key}`, lib: e.lib,
+        item_key: e.item_key, title: e.title, url: e.find.url, note: e.find.note })), { context: 'index' }, () => refreshDocs())) : null,
     shown.length ? h('div', { class: 'doc-items' }, shown.slice(0, 500).map(e => h('div', { key: `${e.lib}:${e.item_key}`, class: 'doc-item' },
       h('a', { href: e.select, class: 'doc-item-main', title: t('In Zotero zeigen') },
         h('span', { class: 'doc-item-title' }, e.title),

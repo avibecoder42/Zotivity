@@ -63,8 +63,9 @@ STATIC = Path(__file__).parent / "static"
 CSRF_HEADER = "x-zotivity"
 LEGACY_CSRF_HEADERS = ("x-zotllm", "x-zoterollm")  # Plugin und Installer früherer Versionen (ZotLLM, ZoteroLLM)
 STATIC_VERSIONED = re.compile(r"^/static/v\d[\w.+-]*/(.+)$")  # v0.9.0 – nicht der Ordner „vendor“
-# Ältere Plugins kennen die Schnittstelle /zotivity/uris (Word-Belege) noch nicht; bis 0.7.3 hiess das Plugin „ZoteroLLM“
-PLUGIN_MIN_VERSION = "1.1.0"
+# Ältere Plugins kennen /zotivity/find-fulltext (Volltextsuche, ab 1.3.1) und /zotivity/uris (Word-Belege) noch nicht;
+# bis 0.7.3 hiess das Plugin „ZoteroLLM“
+PLUGIN_MIN_VERSION = "1.3.1"
 RENAMED_IN = "1.1.0"
 
 
@@ -303,6 +304,15 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
             parts.append(n_texts(x["refresh"], "zu aktualisieren"))
         return " · ".join(parts)
 
+    @app.get("/api/plugin")
+    def plugin_status():
+        """Stand des Zotivity-Plugins in Zotero – für Hinweise vor der Volltextsuche (Zotero sucht nur mit dem Plugin
+        ab 1.3.1 selbst mit)."""
+        seen = engine.store.get_meta("plugin_seen")
+        version = engine.store.get_meta("plugin_version") or ""
+        return {"seen": bool(seen), "version": version, "min": PLUGIN_MIN_VERSION,
+                "ok": bool(seen) and version_tuple(version or "0") >= version_tuple(PLUGIN_MIN_VERSION)}
+
     @app.get("/api/setup")
     def setup():
         """Einrichtung. ``technical``: einmal je Computer (Einrichtung, Einstellungen); ``project``: Korpus und Indexieren
@@ -342,7 +352,7 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
             {"id": "plugin", "title": "Zotero-Plugin", "optional": True, "done": bool(plugin_seen) and not plugin_old,
              "detail": ("Das Plugin heisst jetzt Zotivity: in Zotero das alte Plugin „ZotLLM“ entfernen und das neue "
                         "installieren." if plugin_seen and version_tuple(plugin_version) < version_tuple(RENAMED_IN) else
-                        f"Version {plugin_version} ist veraltet – bitte neu installieren (u. a. für genaue Word-Belege)."
+                        f"Version {plugin_version} ist veraltet – bitte neu installieren (u. a. für die Volltextsuche und genaue Word-Belege)."
                         if plugin_seen and plugin_old else
                         "Rechtsklick-Menüs in Zotero und Start von Zotivity mit Zotero.")},
         ]
@@ -1067,6 +1077,93 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
                           lambda job: fulltexts_mod.find(engine, indexer, port, research.finder(), job, cid,
                                                          again=bool(body.get("again"))),
                           group="fulltext")
+
+    # -- Volltexte selbst holen: Seite im Browser öffnen, Download-Ordner beobachten (nur mit Bewilligung) ------------
+    selfget_state: dict = {"watcher": None}
+
+    def _selfget_allowed():
+        if not engine.settings.fulltext.browser:
+            raise HTTPException(403, tr("Browser und Download-Ordner sind nicht bewilligt – unter Einstellungen › "
+                                        "Zotero und Export einschalten."))
+
+    @app.post("/api/fulltext/open")
+    def fulltext_open(body: dict = Body(...)):
+        """Seite im normalen Browser der Person öffnen (Bot-Prüfung, Login und VPN laufen dort wie gewohnt)."""
+        _selfget_allowed()
+        url = str(body.get("url") or "").strip()
+        if not re.match(r"^https?://[^\s]+$", url):
+            raise HTTPException(400, tr("Ungültige Adresse."))
+        import webbrowser
+
+        webbrowser.open(url, new=2)
+        return {"ok": True}
+
+    @app.post("/api/fulltext/watch")
+    def fulltext_watch(body: dict = Body(...)):
+        """Download-Ordner beobachten und selbst geholte PDFs an die offenen Einträge hängen. context: „research“
+        (pid, refs = Treffer-IDs) oder „index“ (items = [{lib, item_key}])."""
+        from zotivity import selfget
+
+        _selfget_allowed()
+        targets: list[dict] = []
+        if body.get("context") == "research":
+            pid = int(body.get("pid") or 0)
+            p = research.store.project(pid)
+            port = research.zotero_port(p["zotero_backend"])
+            for rid in body.get("refs") or []:
+                rec = research.store.record(pid, int(rid))
+                if rec.get("zotero_key"):
+                    targets.append({"ref": int(rid), "lib": rec.get("zotero_lib") or p["target_library"],
+                                    "key": rec["zotero_key"], "title": rec.get("title") or "", "doi": rec.get("doi") or "",
+                                    "label": rec.get("title") or ""})
+
+            def attach(t, name, pdf):
+                port.attach_file(t["lib"], t["key"], name, pdf, "")
+                research.store.set_fulltext_find(pid, t["ref"], "Selbst geholt", "", "im eigenen Browser geholt", True)
+        else:
+            pairs = [(str(x.get("lib")), str(x.get("item_key"))) for x in body.get("items") or []]
+            items = engine.store.items(pairs)
+            port = ZoteroClientPort(lambda: engine.zotero())
+            for lib, key in pairs:
+                it = items.get((lib, key)) or {}
+                targets.append({"ref": f"{lib}|{key}", "lib": lib, "key": key, "title": it.get("title") or "",
+                                "doi": it.get("doi") or "", "label": it.get("title") or key})
+
+            def attach(t, name, pdf):
+                port.attach_file(t["lib"], t["key"], name, pdf, "")
+                engine.store.set_fulltext_find(t["lib"], t["key"], True, "Selbst geholt", "", "im eigenen Browser geholt")
+        if not targets:
+            raise HTTPException(400, tr("Keine offenen Einträge zum Selbstholen."))
+        folder = Path(engine.settings.fulltext.downloads or selfget.default_downloads())
+        if not folder.is_dir():
+            raise HTTPException(400, tr("Ordner nicht gefunden: {f}").format(f=folder))
+        old = selfget_state["watcher"]
+        if old:
+            old.stop()
+        w = selfget.Watcher(folder, targets, research.finder().pdf_in, attach)
+        selfget_state["watcher"] = w
+        w.start()
+        return w.status()
+
+    @app.get("/api/fulltext/watch")
+    def fulltext_watch_status():
+        w = selfget_state["watcher"]
+        return w.status() if w else {"running": False, "attached": [], "unclear": [], "open": 0}
+
+    @app.post("/api/fulltext/watch/stop")
+    def fulltext_watch_stop():
+        w = selfget_state["watcher"]
+        if w:
+            w.stop()
+        return fulltext_watch_status()
+
+    @app.post("/api/fulltext/watch/assign")
+    def fulltext_watch_assign(body: dict = Body(...)):
+        """Datei, die zu mehreren Einträgen passt: der von der Person gewählte bekommt sie."""
+        w = selfget_state["watcher"]
+        if not w or not w.assign(str(body.get("file") or ""), body.get("ref")):
+            raise HTTPException(409, tr("Zuordnung nicht möglich."))
+        return w.status()
 
     # -- Suche in der Zotero-Bibliothek (ohne Sprachmodell) ------------------------------------------------
     @app.post("/api/library/search")
