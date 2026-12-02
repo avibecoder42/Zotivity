@@ -303,7 +303,7 @@ Zotero. Every database search belongs to a Zotivity project (the project page sh
 | Target & folders | target library in Zotero; folders 1–20 (shortcuts 1–9), each mapped to a Zotero collection |
 | Screening | cards (J/K browse, 1–9 folder, X exclude, ? unsure, G borderline, A accept AI suggestion, Z undo) or a list with bulk apply |
 | Handover | plan per folder, then write to Zotero – only after explicit confirmation; flow diagram and search log as Markdown/CSV in the style of PRISMA-S; on request an AI draft for the methods section |
-| Full texts | optional: status per text (still missing, available, not retrievable, included, excluded with reason); missing PDFs hold nothing up; **Find full texts** adds missing DOIs, lets Zotero search (institutional access) and attaches checked open versions |
+| Full texts | optional: status per text (still missing, available, not retrievable, included, excluded with reason); missing PDFs hold nothing up; **Find full texts** adds missing DOIs, lets Zotero search (institutional access) and attaches checked open versions, including other versions of the same title and PDFs behind repository pages; sources with a bot check or login open in your own browser, and with your permission Zotivity attaches what you download |
 
 - **Status and next step:** the tabs show what is done (a tick, numbers for the pool and screening), and the line below says
   what to do next. **Next** turns blue once nothing is open in the current tab; nothing is locked.

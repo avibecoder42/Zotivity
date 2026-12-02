@@ -2,6 +2,38 @@
 
 All notable changes, newest first.
 
+## 1.3.4 – 2026-12-02
+
+### Added
+- **Find full texts finds more.** Besides the work itself, Zotivity now looks for other versions of the same title
+  (preprints, copies in university repositories) and follows repository pages to their PDF (the `citation_pdf_url`
+  tag and DSpace 7 repositories). Missing DOIs are also looked up at DataCite. ZIP files are unpacked; files over
+  25 MB are no longer attached by themselves. Free sources are asked while Zotero is still searching, and Semantic
+  Scholar is skipped for the rest of a run once it refuses requests.
+- **Fetch full texts yourself** (Database search → Full texts, Index → No PDF): texts whose source asks for a bot
+  check or a login, or whose file is very large, are listed in a card of their own. Open opens the page in your normal
+  browser – Zotivity never solves or bypasses such checks. If you like, Zotivity then watches the downloads folder
+  (at most one hour), reads new PDFs and ZIPs briefly, compares title and DOI with the open texts and attaches a
+  matching file in Zotero; if it fits several, it asks. Files in the folder are never deleted or moved. Both only with
+  your permission: a dialog explains it the first time; Settings → Zotero and export → "Fetch full texts yourself"
+  switches it off and sets another folder. The card also points to the library and interlibrary loan.
+- **Plugin check before the full-text search:** if the Zotivity plugin is missing or older than 1.3.1, a note says
+  that Zotero cannot search itself and only open versions will be found.
+- **Literature review: the question as the first query.** The first search query is the research question itself,
+  marked "from the question". For a long input (over about 200 characters or with line breaks) the model writes a
+  short version of its core, which is used instead.
+
+### Fixed
+- **AI screening could attach a suggestion to the wrong record.** The model now answers with a short number per
+  batch plus the first words of the title; answers whose title does not fit are discarded, and records left without
+  an answer are asked once more. A notice names the rest after the run. Suggestions from earlier runs in which answers
+  were missing are shown as "uncertain matches" and can be assessed again.
+- **Literature review: misspelt citation keys** (one character missing or swapped, e.g. `K3MY5QN` for `K3MY53QN`) are
+  corrected to the only fitting text of the selection, in the outline and the text; page numbers after a semicolon
+  ("p. 181; 198") are no longer dropped. Existing reviews are corrected when opened; the check lists the corrections.
+- Database search: after switching to another Zotivity project, a search opened from the previous project's page
+  stayed open; it is now closed (changes not yet saved are saved first) and the new project's searches are listed.
+
 ## 1.3.3 – 2026-12-02
 
 ### Added

@@ -23,9 +23,11 @@ jeweiligen Dienst gelten dessen Bedingungen und Datenschutzerklärung.
   Europe PMC, ERIC, EconBiz, arXiv, OSF, swisscovery). Der Knopf «Testen» bei einem Schlüssel schickt eine kleine
   Probeanfrage an den Dienst.
 - **Volltexte suchen** (Recherche → Volltexte, Index → Texte im Korpus → Ohne PDF) und die Übergabe mit «Angaben
-  vorher vervollständigen»: Titel, Jahr und DOI der Texte gehen an OpenAlex, Crossref, Semantic Scholar, Europe PMC
-  und ERIC; freie PDF-Fassungen lädt Zotivity von den genannten Verlags- und Repositorienservern. Ihr Server sieht
-  dabei deine IP-Adresse.
+  vorher vervollständigen»: Titel, Jahr und DOI der Texte gehen an OpenAlex, Crossref, DataCite, Semantic Scholar,
+  Europe PMC und ERIC; freie PDF-Fassungen (und die Seiten von Repositorien, die darauf verweisen) lädt Zotivity von den
+  genannten Verlags- und Repositorienservern. Ihr Server sieht dabei deine IP-Adresse. **Selbst holen** öffnet eine
+  Seite erst nach deiner Bewilligung in deinem eigenen Browser; lässt du Zotivity den Download-Ordner beobachten, liest
+  es neue PDF- und ZIP-Dateien dort nur auf deinem Computer und löscht oder verschiebt sie nie.
 - **Zotero-Web-API (api.zotero.org):** nur, wenn du dafür einen Schlüssel speicherst.
 - **Hugging Face:** nur, wenn du ein Embedding-Modell herunterlädst oder nach einem suchst.
 - **Abbildungen:** nur, wenn du sie unter Einstellungen → Index einschaltest und «Beschreiben» wählst (auch «Abbildung

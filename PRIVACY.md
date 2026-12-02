@@ -22,9 +22,11 @@ each service apply to the data you send there.
   the databases you selected (e.g. PubMed, OpenAlex, Semantic Scholar, Crossref, Europe PMC, ERIC, EconBiz, arXiv,
   OSF, swisscovery). The "Test" button next to a key sends one small request to the service.
 - **Find full texts** (Database search → Full texts, Index → Texts in the corpus → No PDF) and the handover with
-  "Complete the details first": title, year and DOI of the texts are sent to OpenAlex, Crossref, Semantic Scholar,
-  Europe PMC and ERIC; open PDF versions are downloaded from the publisher and repository servers they name, which see
-  your IP address.
+  "Complete the details first": title, year and DOI of the texts are sent to OpenAlex, Crossref, DataCite, Semantic Scholar,
+  Europe PMC and ERIC; open PDF versions (and the repository pages that link to them) are downloaded from the publisher
+  and repository servers they name, which see your IP address. **Fetch yourself** opens a page in your own browser only
+  after you allowed it; if you let Zotivity watch your downloads folder, it reads new PDF and ZIP files there on your
+  computer only and never deletes or moves them.
 - **Zotero web API (api.zotero.org):** only if you store a key for it.
 - **Hugging Face:** only when you download or search for an embedding model.
 - **Figures:** only if you switch them on under Settings → Index and choose "Describe" (also "Describe the figure and
