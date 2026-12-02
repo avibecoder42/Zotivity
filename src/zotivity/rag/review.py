@@ -66,10 +66,27 @@ SHEET_SCHEMA = """{
 REVIEW_QUERY_PROMPT = """Forschungsfrage für einen Forschungsstand: {question}
 
 Formuliere {n} Suchanfragen, um in einer Bibliothek mit deutsch- und englischsprachiger Fachliteratur möglichst ALLE relevanten Texte zu finden. Das Feld ist jung und die Begriffe variieren stark: decke Synonyme, verwandte Konzepte, Zielgruppen-Bezeichnungen, Technologien/Produktnamen und Fachtermini in beiden Sprachen ab (z. B. für Jugendliche: adolescents, youth, teenagers, young people, Heranwachsende). Mische kurze Stichwortanfragen und ausformulierte Anfragen. Jede Anfrage wird einzeln als Bedeutungs- und Stichwortsuche ausgeführt – keine Booleschen Operatoren (AND/OR).
-{title_rule}
-JSON-Format: {{"title": "...", "queries": ["...", "..."]}}"""
+{title_rule}{core_rule}
+JSON-Format: {{"title": "...", "core": "...", "queries": ["...", "..."]}}"""
 
 TITLE_RULE = "Gib ausserdem einen kurzen, treffenden Titel für den Forschungsstand an (höchstens 8 Wörter, Sprache der Frage).\n"
+CORE_RULE = ("Die Eingabe ist lang und enthält womöglich Hinweise zu Gliederung, Schwerpunkten oder Länge. Formuliere unter "
+             "\"core\" die eigentliche Forschungsfrage in einem Satz (höchstens 30 Wörter, Sprache der Eingabe, ohne diese "
+             "Hinweise) – sie wird die erste Suchanfrage.\n")
+# Ab dieser Länge (oder mit Zeilenumbruch) ist die Eingabe eher ein Auftrag als eine Frage: Als erste Suchanfrage dient
+# dann eine Kurzfassung – Hinweise zu Gliederung oder Länge verwässern sonst die Bedeutungs- und Stichwortsuche
+LONG_QUESTION = 200
+
+
+def long_question(question: str) -> bool:
+    q = (question or "").strip()
+    return len(q) > LONG_QUESTION or "\n" in q
+
+
+def first_sentence(text: str, limit: int = LONG_QUESTION) -> str:
+    """Erster Satz bzw. erste Zeile, gekürzt – Ersatz, wenn das Hilfsmodell keine Kurzfassung liefert."""
+    head = re.split(r"(?<=[.?!])\s+|\n", (text or "").strip(), maxsplit=1)[0].strip()
+    return head if len(head) <= limit else head[:limit].rsplit(" ", 1)[0]
 
 SCREEN_SYSTEM = "Du prüfst für einen Forschungsstand, welche Texte zur Forschungsfrage gehören. Sei inklusiv bei Grenzfällen (maybe), aber schliesse thematisch fremde Texte aus. Antworte nur mit JSON."
 
@@ -271,15 +288,106 @@ _NO_PAGE_RE = re.compile(r"^(?:o\.?\s*S|n\.?\s*p(?:ag)?|ohne\s+Seite(?:nzahl)?)\
 PAGES_VERSION = 2
 
 
+# Verschriebener Schlüssel (eine andere Länge als 8) – nur mit @, damit keine Seitenangabe als Schlüssel gilt
+_CITE_PART_LOOSE = re.compile(r"@\s*([A-Z0-9]{4,12})\b[\s,;:]*(?:(?:S\.|p\.|pp\.|Seite)\s*)?(.*)", re.IGNORECASE)
+# Nur eine Seite, ohne Schlüssel: weitere Seite des vorangehenden Belegs („[@KEY, S. 181; S. 198]“)
+_PAGE_ONLY = re.compile(r"^(?:(?:S\.|p\.|pp\.|Seite)\s*(\S.*)|(\d[\d\s,–-]*))$", re.IGNORECASE)
+
+
 def parse_citation(group: str) -> list[tuple[str, str]]:
-    """'@KEY1, S. 12; @KEY2; @KEY3, o. S.' → [('KEY1', '12'), ('KEY2', ''), ('KEY3', 'o. S.')]"""
-    out = []
+    """'@KEY1, S. 12; @KEY2; @KEY3, o. S.' → [('KEY1', '12'), ('KEY2', ''), ('KEY3', 'o. S.')]
+    Auch verschriebene Schlüssel (andere Länge) kommen zurück – sie gelten dann als unbekannt, statt still zu
+    verschwinden. „; S. 198“ ohne Schlüssel ergänzt die Seite des vorangehenden Belegs (→ '181, 198')."""
+    out: list[tuple[str, str]] = []
     for part in group.split(";"):
-        m = _CITE_PART.match(part.strip())
+        part = part.strip()
+        m = _CITE_PART.match(part) or _CITE_PART_LOOSE.match(part)
         if m:
             page = m.group(2).strip().rstrip(".")
             out.append((m.group(1).upper(), NO_PAGE if _NO_PAGE_RE.match(page) else page))
+            continue
+        pm = _PAGE_ONLY.match(part)
+        if pm and out:
+            extra = (pm.group(1) or pm.group(2) or "").strip().rstrip(".,")
+            key, page = out[-1]
+            if extra and page != NO_PAGE:
+                out[-1] = (key, f"{page}, {extra}" if page else extra)
     return out
+
+
+def _near(a: str, b: str) -> bool:
+    """Höchstens ein Zeichen anders: eines fehlt, ist zu viel, falsch oder mit dem Nachbarn vertauscht."""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diff = [i for i in range(la) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1
+                                  and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, long_ = (a, b) if la < lb else (b, a)
+    return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
+
+
+def fix_key(key: str, keys) -> str | None:
+    """Schlüssel der Auswahl, den ein Modell verschrieben hat (K3MY5QN → K3MY53QN) – nur wenn genau einer passt."""
+    if key in keys:
+        return key
+    near = [k for k in keys if _near(key, k)]
+    return near[0] if len(near) == 1 else None
+
+
+_CITE_GROUP = re.compile(r"\[(@[^\]]+)\]")
+
+
+def repair_citations(text: str, keys) -> tuple[str, dict, int]:
+    """Belege im Text reparieren: verschriebene Schlüssel der Auswahl korrigieren und Seiten, die mit Strichpunkt an
+    einem Beleg hängen („[@KEY, S. 181; S. 198]“), als eine Angabe schreiben („[@KEY, S. 181, 198]“).
+    Rückgabe: Text, {(falsch, richtig): Anzahl}, Zahl der zusammengeführten Seitenangaben."""
+    fixes: dict[tuple[str, str], int] = {}
+    merged = 0
+
+    def fix(m: re.Match) -> str:
+        nonlocal merged
+        group = m.group(1)
+        parts = parse_citation(group)
+        if not parts:
+            return m.group(0)
+        changed = False
+        new = []
+        for key, page in parts:
+            good = fix_key(key, keys)
+            if good and good != key:
+                fixes[(key, good)] = fixes.get((key, good), 0) + 1
+                key, changed = good, True
+            new.append((key, page))
+        pages_only = sum(1 for p in group.split(";") if p.strip() and _PAGE_ONLY.match(p.strip()))
+        if pages_only and len(new) < len([p for p in group.split(";") if p.strip()]):
+            merged += pages_only
+            changed = True
+        return format_citation(new) if changed else m.group(0)
+
+    return _CITE_GROUP.sub(fix, text or ""), fixes, merged
+
+
+def repair_outline_keys(outline: dict | None, keys) -> dict:
+    """Schlüssel der Gliederung mit der Auswahl abgleichen: verschriebene korrigieren, unbekannte weglassen (sonst
+    schreibt das Modell sie in den Text). Ändert ``outline`` an Ort und Stelle; Rückgabe {(falsch, richtig|''): n}."""
+    changes: dict[tuple[str, str], int] = {}
+    for sec in (outline or {}).get("sections") or []:
+        if not isinstance(sec, dict) or not isinstance(sec.get("keys"), list):
+            continue
+        out = []
+        for raw in sec["keys"]:
+            key = str(raw).strip().strip("[]@ ").upper()
+            good = fix_key(key, keys)
+            if good != key:
+                changes[(key, good or "")] = changes.get((key, good or ""), 0) + 1
+            if good and good not in out:
+                out.append(good)
+        sec["keys"] = out
+    return changes
 
 
 _NAME_TAIL = r"(?:\s+(?:et\s+al\.|u\.\s?a\.)|(?:\s*,\s*[^\s,\[\]]+)*,?\s+(?:and|und|&)\s+[^\s,\[\]]+)?"
@@ -421,14 +529,21 @@ class ReviewService:
         rcfg = self.engine.settings.review
         job.update(phase="Suchstrategie", message="Formuliere Suchanfragen …")
         helper, effort = self._model("helper", job)
+        is_long = long_question(question)
         data = helper.complete_json(
             "Du formulierst Suchanfragen für wissenschaftliche Literaturrecherchen. Antworte nur mit JSON.",
             REVIEW_QUERY_PROMPT.format(question=question, n=rcfg.n_queries,
-                                       title_rule=TITLE_RULE if state.get("auto_title") else ""),
+                                       title_rule=TITLE_RULE if state.get("auto_title") else "",
+                                       core_rule=CORE_RULE if is_long else ""),
             GenParams(max_tokens=4000, effort=effort),
         ) or {}
         queries = [q.strip() for q in data.get("queries", []) if isinstance(q, str) and q.strip()]
-        state["queries"] = _dedupe([question] + queries)
+        # Erste Anfrage: die Frage selbst – eine kurze ganze Frage trifft in der Bedeutungssuche oft die Texte zum
+        # Thema als Ganzes. Bei einer langen Eingabe deren Kernfrage, nicht der ganze Auftrag.
+        core = " ".join(str(data.get("core") or "").split()) if is_long else ""
+        first = (core if 0 < len(core) <= 2 * LONG_QUESTION else first_sentence(question)) if is_long else question.strip()
+        state["core_query"] = first
+        state["queries"] = _dedupe([first] + queries)
         state["query_stats"] = []
         if state["step"] == "created":
             state["step"] = "strategy"
@@ -498,10 +613,12 @@ class ReviewService:
         review["unsynced_libraries"] = unsynced
         # Prüfung aus einer älteren Version (ohne unvollständige oder zu lange Abschnitte, gelöschte Texte): auffrischen
         check = review["state"].get("check")
-        if check and any(k not in check for k in ("incomplete_sections", "removed_docs", "long_sections")) \
+        if check and any(k not in check for k in ("incomplete_sections", "removed_docs", "long_sections", "repaired_keys")) \
                 and review["state"].get("sections"):
             try:
-                review["state"]["check"] = self.check(review_id)
+                self.check(review_id)
+                # die Prüfung repariert auch Belege und Gliederung (verschriebene Schlüssel): den gespeicherten Stand zeigen
+                review["state"] = self.store.get_review(review_id)["state"]
             except Exception as e:  # noqa: BLE001 - die Anzeige darf daran nicht scheitern
                 log.warning("Prüfung nicht aufgefrischt: %s", e)
         return review
@@ -1366,6 +1483,7 @@ class ReviewService:
         )
         if not isinstance(data, dict) or not data.get("sections"):
             raise ValueError("Die Gliederung konnte nicht erstellt werden.")
+        repair_outline_keys(data, self._included_keys(review_id))
         state["outline"] = data
         state["sections"] = []
         state["step"] = "outlined"
@@ -1383,6 +1501,7 @@ class ReviewService:
                 or not all(isinstance(s, dict) for s in outline["sections"]):
             raise ValueError("Ungültige Gliederung")
         sections, lost = carry_sections(state.get("sections") or [], outline["sections"], origin)
+        repair_outline_keys(outline, self._included_keys(review_id))
         state["outline"] = outline
         state["sections"] = sections
         # Die gespeicherte Prüfung nennt Abschnitte nach ihrer Stelle – nach dem Umstellen träfe „Neu schreiben“ den falschen
@@ -1443,6 +1562,10 @@ class ReviewService:
             stopped2 = truncation(c2.stop_reason)
             if not stopped2 or len(c2.text.strip()) > len(text):
                 text, stopped = c2.text.strip(), stopped2
+        # Verschriebene Schlüssel gleich korrigieren – sonst übernimmt sie der nächste Abschnitt aus dem bisherigen Text
+        text, fixes, merged = repair_citations(text, self._included_keys(review["id"]))
+        if fixes or merged:
+            log.info("Belege in „%s“ repariert: %s, %d Seitenangaben", sec.get("heading", ""), fixes, merged)
         out = {"heading": sec.get("heading", ""), "text": text}
         if stopped:
             out["stopped"] = stopped
@@ -1581,9 +1704,43 @@ class ReviewService:
     _QUOTE = re.compile(r'„([^„“”"«»]{1,600})[“”]|“([^„“”"«»]{1,600})”|«([^«»„“”"]{1,600})»|»([^«»„“”"]{1,600})«'
                         r'|"([^"„“”«»]{1,600})"')
 
+    def _included_keys(self, review_id: int) -> set[str]:
+        return {d["item_key"] for d in self.store.review_docs(review_id) if d["included"]}
+
+    def _repair(self, review_id: int, state: dict) -> None:
+        """Belege und Gliederung mit der Auswahl abgleichen (verschriebene Schlüssel, Seiten mit Strichpunkt) und das
+        Ergebnis speichern; die Korrekturen bleiben im Stand vermerkt und erscheinen in der Prüfung."""
+        keys = self._included_keys(review_id)
+        if not keys:
+            return
+        done = state.get("citation_repairs") or {}
+        total: dict[tuple[str, str], int] = {}
+        merged_all = 0
+        for sec in state.get("sections") or []:
+            text, fixes, merged = repair_citations(sec.get("text") or "", keys)
+            if fixes or merged:
+                sec["text"] = text
+                merged_all += merged
+                for k, n in fixes.items():
+                    total[k] = total.get(k, 0) + n
+        outline_fixes = repair_outline_keys(state.get("outline"), keys) if state.get("outline") else {}
+        if not (total or merged_all or outline_fixes):
+            return
+        keys_done = {(r["from"], r["to"]): r for r in done.get("keys", [])}
+        for (bad, good), n in total.items():
+            r = keys_done.setdefault((bad, good), {"from": bad, "to": good, "count": 0})
+            r["count"] += n
+        state["citation_repairs"] = {"keys": list(keys_done.values()),
+                                     "pages": int(done.get("pages", 0)) + merged_all,
+                                     "outline": int(done.get("outline", 0)) + sum(outline_fixes.values())}
+        self.store.update_review_state(review_id, state)
+        log.info("Forschungsstand %s: Belege repariert (%s, %d Seitenangaben, Gliederung %s)", review_id, total,
+                 merged_all, outline_fixes)
+
     def check(self, review_id: int) -> dict:
         review = self.store.get_review(review_id)
         state = review["state"]
+        self._repair(review_id, state)
         text = "\n\n".join(s["text"] for s in state.get("sections", []))
         docs = {d["item_key"]: d for d in self.store.review_docs(review_id) if d["included"]}
         used: set[str] = set()
@@ -1643,6 +1800,9 @@ class ReviewService:
             "cited_docs": len(used),
             "uncited_docs": [{"key": k, "lib": docs[k]["lib"]} for k in docs if k not in used],
             "unknown_keys": unknown,
+            # von Zotivity korrigiert: verschriebene Schlüssel und Seiten, die mit Strichpunkt am Beleg hingen
+            "repaired_keys": (state.get("citation_repairs") or {}).get("keys", []),
+            "repaired_pages": (state.get("citation_repairs") or {}).get("pages", 0),
             "removed_docs": removed,
             "verified_quotes": len(verified),
             "unverified_quotes": unverified,

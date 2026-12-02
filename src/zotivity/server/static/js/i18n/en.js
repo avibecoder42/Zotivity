@@ -2864,4 +2864,10 @@ export default {
   'Diese Vorschläge neu einordnen lassen ({n})': 'Assess these suggestions again ({n})',
   '{n} unsicher zugeordnet': '{n} uncertain matches',
   'Vorschläge aus älteren Läufen, in denen Antworten fehlten: Ein Urteil kann beim falschen Treffer stehen. Neu einordnen lassen …': 'Suggestions from earlier runs in which answers were missing: a verdict may sit with the wrong record. Assess again …',
+  'Belege korrigiert': 'citations corrected',
+  'Verschriebene Schlüssel korrigiert: {list}. Die Belege zeigen jetzt auf den richtigen Text.': 'Misspelt keys corrected: {list}. The citations now point to the right text.',
+  'Zweite Seiten, die mit Strichpunkt am Beleg standen, gehören jetzt zur Seitenangabe ({n}×).': 'Second pages that followed a citation after a semicolon are now part of its page reference ({n}×).',
+  'Je genauer die Frage, desto besser die Suchstrategie. Die Frage ist auch die erste Suchanfrage – Hinweise zu Gliederung, Schwerpunkten oder Länge sind möglich; dann sucht Zotivity mit einer Kurzfassung.': 'The more precise the question, the better the search strategy. The question is also the first search query – notes on structure, focus or length are fine; Zotivity then searches with a short version.',
+  'Die Forschungsfrage selbst (bei einer langen Eingabe ihre Kurzfassung) – lässt sich wie jede Anfrage ändern oder entfernen.': 'The research question itself (for a long input, its short version) – can be changed or removed like any query.',
+  'aus der Frage': 'from the question',
 };

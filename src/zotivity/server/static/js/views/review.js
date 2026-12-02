@@ -210,7 +210,7 @@ function newReviewForm() {
       h('ol', { class: 'review-steps-mini' }, STEPS().map(x => h('li', { key: x.n }, h('b', null, x.title), ' – ', x.sub)))),
     h('div', { class: 'card stack' },
       field(t('Forschungsfrage'), textArea({ value: f.question, rows: 3, placeholder: t('z. B. Wie nutzen Jugendliche generative KI für schulische Aufgaben, und welche Folgen für das Lernen werden berichtet?'),
-        onInput: v => { f.question = v; } }), { hint: t('Je genauer die Frage, desto besser die Suchstrategie.') }),
+        onInput: v => { f.question = v; } }), { hint: t('Je genauer die Frage, desto besser die Suchstrategie. Die Frage ist auch die erste Suchanfrage – Hinweise zu Gliederung, Schwerpunkten oder Länge sind möglich; dann sucht Zotivity mit einer Kurzfassung.') }),
       field(t('Wissenskorpora'), options.length ? multiSelect({ values: f.corpora, options, placeholder: t('Korpora wählen …'), label: t('Wissenskorpora'),
         onChange: v => { f.corpora = v; update(); } }) : notice('warning', t('Diesem Projekt ist noch kein Wissenskorpus zugeordnet.'),
         h('div', { class: 'notice-actions' }, btn(t('Zu den Korpora'), { size: 'sm', onClick: () => navigate('corpora') })),
@@ -266,6 +266,8 @@ function step1(r, job) {
   const dirty = () => { s.queriesDirty = true; };
   const ids = corpusIds(r);
   const nQueries = q.filter(x => x.trim()).length;
+  // Die erste Anfrage stammt aus der Frage (bei einer langen Eingabe deren Kurzfassung)
+  const fromQuestion = (r.state.core_query || r.question || '').trim();
   const search = async () => {
     if (searched && !await confirmDialog(t('Suche wiederholen?'), t('Die Kandidatenliste wird neu erstellt; deine bisherigen Häkchen gehen verloren.'), { ok: t('Neu suchen') })) return;
     if (s.queriesDirty) await saveQueries(r);
@@ -291,6 +293,7 @@ function step1(r, job) {
       return h('div', { key: i, class: 'query-row' },
         h('span', { class: 'query-num' }, i + 1),
         textInput({ value: text, label: t('Suchanfrage {n}', { n: i + 1 }), disabled: confirmed, onInput: v => { q[i] = v; dirty(); }, onChange: () => update() }),
+        fromQuestion && text.trim() === fromQuestion ? h('span', { class: 'chip', title: t('Die Forschungsfrage selbst (bei einer langen Eingabe ihre Kurzfassung) – lässt sich wie jede Anfrage ändern oder entfernen.') }, t('aus der Frage')) : null,
         x ? h('span', { class: ['query-stat', x.docs === 0 && 'zero'], title: t('{d} der vorgeschlagenen Texte gefunden, {u} davon nur durch diese Anfrage', { d: x.docs, u: x.unique }) },
           nTexts(x.docs), x.unique ? h('b', null, ` · ${t('{n} nur hier', { n: x.unique })}`) : null)
           : searched ? h('span', { class: 'query-stat new', title: t('Noch nicht gesucht') }, t('neu')) : null,
@@ -588,6 +591,7 @@ function checkWarnings(r, c, job) {
   const incomplete = c.incomplete_sections || [];
   const long = c.long_sections || [];
   const removed = c.removed_docs || [];
+  const repaired = c.repaired_keys || [];
   const missing = missingSections(r);
   const parts = [
     missing.length && plural(missing.length, t('Abschnitt noch nicht geschrieben'), t('Abschnitte noch nicht geschrieben')),
@@ -597,9 +601,13 @@ function checkWarnings(r, c, job) {
     c.unknown_keys.length && plural(c.unknown_keys.length, t('unbekannter Beleg'), t('unbekannte Belege')),
     removed.length && plural(removed.length, t('Beleg auf gelöschten Text'), t('Belege auf gelöschte Texte')),
     c.uncited_docs.length && plural(c.uncited_docs.length, t('ausgewählter Text nicht zitiert'), t('ausgewählte Texte nicht zitiert')),
+    (repaired.length || c.repaired_pages) && t('Belege korrigiert'),
   ].filter(Boolean);
   if (!parts.length) return null;
   const body = () => h('div', { class: 'stack' },
+    repaired.length ? notice('info', t('Verschriebene Schlüssel korrigiert: {list}. Die Belege zeigen jetzt auf den richtigen Text.',
+      { list: repaired.map(x => `${x.from} → ${docs[x.to] ? docs[x.to].citation : x.to} (${x.count}×)`).join('; ') })) : null,
+    c.repaired_pages ? notice('info', t('Zweite Seiten, die mit Strichpunkt am Beleg standen, gehören jetzt zur Seitenangabe ({n}×).', { n: fmtInt(c.repaired_pages) })) : null,
     missing.length ? notice('warning', t('Diese Abschnitte der Gliederung sind noch nicht geschrieben: {list}. Der Text ist deshalb unvollständig.', { list: missing.map(x => `„${x.heading}“`).join(', ') }),
       h('div', { class: 'notice-actions' }, btn(t('Fehlende Abschnitte schreiben ({n})', { n: missing.length }), { size: 'sm', kind: 'ai', icon: 'edit', disabled: !!job, why: t('Es läuft bereits ein Auftrag.'),
         onClick: () => startJob(`/api/reviews/${r.id}/write`, t('Forschungsstand geschrieben')) }))) : null,
