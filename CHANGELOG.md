@@ -2,7 +2,7 @@
 
 All notable changes, newest first.
 
-## 1.3.3 – 2026-12-01
+## 1.3.3 – 2026-12-02
 
 ### Added
 - **Text recognition (OCR) is built in.** The Windows installer now brings Tesseract 5.4.0 (build of UB Mannheim)
