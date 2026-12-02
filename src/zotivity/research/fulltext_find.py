@@ -17,9 +17,11 @@ bleibt Zotero mit dem Hochschulzugang überlassen.
 from __future__ import annotations
 
 import difflib
+import io
 import re
 import threading
 import time
+import zipfile
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +36,13 @@ from .http import Http
 
 OPENALEX = "https://api.openalex.org/works"
 CROSSREF = "https://api.crossref.org/works"
+DATACITE = "https://api.datacite.org/dois"  # Datensätze (ICPSR, GESIS) und viele Dissertationen
+LARGE_PDF = 25 * 1024 * 1024  # grössere Dateien nicht von selbst anhängen (Speicher der Gruppe in Zotero)
+MAX_PAGE = 2 * 1024 * 1024  # Übersichtsseiten von Repositorien (HTML)
+META_PDF = re.compile(r"""<meta\s[^>]*?(?:name|property)\s*=\s*["']citation_pdf_url["'][^>]*?content\s*=\s*["']([^"']+)["']"""
+                      r"""|<meta\s[^>]*?content\s*=\s*["']([^"']+)["'][^>]*?(?:name|property)\s*=\s*["']citation_pdf_url["']""",
+                      re.IGNORECASE)
+HANDLE = re.compile(r"/handle/(\d+(?:\.\d+)*/[\w.-]+)")
 S2 = "https://api.semanticscholar.org/graph/v1/paper/DOI:"
 EUROPEPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 ERIC = "https://api.ies.ed.gov/eric/"
@@ -89,6 +98,8 @@ class Outcome:
     url: str = ""
     data: bytes = b""
     notes: list[str] = field(default_factory=list)  # Fehlversuche: „OpenAlex: HTTP 403“
+    # Seite zum Selbstholen im eigenen Browser (Bot-Schutz, Login, grosse Datei; sonst die DOI-Seite des Verlags)
+    manual: str = ""
 
     @property
     def found(self) -> bool:
@@ -117,6 +128,9 @@ class Finder:
         self._host_last: dict[str, float] = {}
         self._guard = threading.Lock()
         self._works: dict[str, dict | None] = {}
+        self._versions: dict[str, list[dict]] = {}
+        # Semantic Scholar sperrt Abfragen ohne Schlüssel oft ganz (HTTP 403): dann für den Rest des Laufs auslassen
+        self.s2_blocked = False
 
     def close(self) -> None:
         self.download_client.close()
@@ -186,8 +200,19 @@ class Finder:
                 return clean_doi(it.get("DOI"))
         return ""
 
+    def datacite_doi(self, title: str, year: int | None) -> str:
+        r = self._api(DATACITE, params={"query": "titles.title:\"" + title[:200].replace('"', " ") + "\"", "page[size]": 5})
+        if r is None or r.status_code != 200:
+            return ""
+        for d in (r.json() or {}).get("data") or []:
+            a = d.get("attributes") or {}
+            titles = [t.get("title") for t in a.get("titles") or [] if isinstance(t, dict)]
+            if any(same_title(t, title) for t in titles) and _year_ok(a.get("publicationYear"), year):
+                return clean_doi(a.get("doi"))
+        return ""
+
     def find_doi(self, title: str, year: int | None) -> tuple[str, str]:
-        """(DOI, Quelle) per Titel und Jahr – OpenAlex, sonst Crossref; ("", "") wenn keine sicher passt."""
+        """(DOI, Quelle) per Titel und Jahr – OpenAlex, Crossref, sonst DataCite; ("", "") wenn keine sicher passt."""
         if not title or len(norm(title)) < 12:
             return "", ""
         w = self.openalex_work(title=title, year=year)
@@ -196,26 +221,62 @@ class Finder:
             self._works[f"doi:{doi.lower()}"] = w
             return doi, "OpenAlex"
         doi = self.crossref_doi(title, year)
-        return (doi, "Crossref") if doi else ("", "")
+        if doi:
+            return doi, "Crossref"
+        doi = self.datacite_doi(title, year)
+        return (doi, "DataCite") if doi else ("", "")
+
+    def openalex_versions(self, title: str, year: int | None) -> list[dict]:
+        """Alle Werke mit (fast) gleichem Titel und Jahr ± 1: Dissertation, Preprint, Bericht oder Blogbeitrag stehen in
+        OpenAlex oft als eigenes Werk neben der Verlagsfassung – oder sind dort das einzige, ohne DOI."""
+        if not title or len(norm(title)) < 12:
+            return []
+        key = f"{norm(title)}|{year}"
+        if key not in self._versions:
+            r = self._api(OPENALEX, params=self._oa_params(search=title[:250], per_page=10))
+            found = r.json().get("results", []) if r is not None and r.status_code == 200 else []
+            self._versions[key] = [w for w in found if same_title(w.get("title") or w.get("display_name"), title)
+                                   and _year_ok(w.get("publication_year"), year)]
+        return self._versions[key]
 
     # -- 3. Freie Fassungen --------------------------------------------------------------------------------
-    def candidates(self, doi: str | None, eric: str | None = None) -> list[tuple[str, str]]:
+    @staticmethod
+    def _oa_locations(work: dict, source: str) -> list[tuple[str, str]]:
+        """Offene Fundstellen eines Werks: PDFs zuerst, dann Übersichtsseiten (Repositorien), die erst aufzulösen sind
+        – als (Quelle, Adresse); Seiten tragen die Markierung „page:“ vor der Adresse."""
+        pdfs, pages = [], []
+        for loc in [work.get("best_oa_location") or {}] + list(work.get("locations") or []):
+            if not loc or not loc.get("is_oa"):
+                continue
+            if loc.get("pdf_url"):
+                pdfs.append((source, loc["pdf_url"]))
+            elif loc.get("landing_page_url") and "doi.org/" not in loc["landing_page_url"]:
+                pages.append((source, "page:" + loc["landing_page_url"]))
+        return pdfs + pages
+
+    def candidates(self, doi: str | None, eric: str | None = None, title: str | None = None,
+                   year: int | None = None) -> list[tuple[str, str]]:
+        """Mögliche Adressen einer freien Fassung, die besten zuerst. „page:…“ ist eine Übersichtsseite, deren PDF
+        ``resolve_page`` sucht."""
         out: list[tuple[str, str]] = []
         if eric and eric.startswith("ED"):
             r = self._api(ERIC, params={"search": f"id:{eric}", "fields": "id,e_fulltextauth", "format": "json"})
             docs = (((r.json() if r is not None and r.status_code == 200 else {}) or {}).get("response") or {}).get("docs", [])
             if any(str(d.get("e_fulltextauth")) in ("1", "True", "true") for d in docs):
                 out.append(("ERIC", f"https://files.eric.ed.gov/fulltext/{eric}.pdf"))
+        main_id = None
         if doi:
             w = self.openalex_work(doi=doi)
             if w:
-                for loc in [w.get("best_oa_location") or {}] + list(w.get("locations") or []):
-                    if loc and loc.get("is_oa") and loc.get("pdf_url"):
-                        out.append(("OpenAlex", loc["pdf_url"]))
-            r = self._api(S2 + quote(doi, safe="/"), params={"fields": "openAccessPdf"},
-                          headers={"x-api-key": self.s2_key} if self.s2_key else {})
-            if r is not None and r.status_code == 200 and ((r.json() or {}).get("openAccessPdf") or {}).get("url"):
-                out.append(("Semantic Scholar", r.json()["openAccessPdf"]["url"]))
+                main_id = w.get("id")
+                out += [x for x in self._oa_locations(w, "OpenAlex") if not x[1].startswith("page:")]
+            if not self.s2_blocked:
+                r = self._api(S2 + quote(doi, safe="/"), params={"fields": "openAccessPdf"},
+                              headers={"x-api-key": self.s2_key} if self.s2_key else {})
+                if r is not None and r.status_code == 403:
+                    self.s2_blocked = True
+                if r is not None and r.status_code == 200 and ((r.json() or {}).get("openAccessPdf") or {}).get("url"):
+                    out.append(("Semantic Scholar", r.json()["openAccessPdf"]["url"]))
             r = self._api(EUROPEPMC, params={"query": f'DOI:"{doi}"', "format": "json", "resultType": "lite"})
             if r is not None and r.status_code == 200:
                 for res in ((r.json() or {}).get("resultList") or {}).get("result", []):
@@ -225,22 +286,93 @@ class Finder:
             m = re.match(r"10\.48550/arxiv\.(.+)", doi, re.IGNORECASE)
             if m:
                 out.append(("arXiv", f"https://arxiv.org/pdf/{m.group(1)}"))
+            if w:  # Übersichtsseiten der Verlagsfassung erst nach den direkten PDFs
+                out += [x for x in self._oa_locations(w, "OpenAlex") if x[1].startswith("page:")]
+        # Andere Fassungen über den Titel (Dissertation, Preprint, Bericht, Blogbeitrag – oft ohne DOI)
+        for v in self.openalex_versions(title or "", year):
+            if v.get("id") != main_id:
+                out += self._oa_locations(v, "OpenAlex (andere Fassung)")
         seen: set[str] = set()
         return [(s, u) for s, u in out if not (u in seen or seen.add(u))]
 
-    def fetch(self, url: str) -> tuple[bytes | None, str]:
+    def resolve_page(self, url: str) -> tuple[str, str]:
+        """PDF einer Übersichtsseite (Repositorium): Angabe ``citation_pdf_url`` im Seitenkopf (DSpace, EPrints, OJS
+        …), sonst bei DSpace 7 über dessen Schnittstelle. Rückgabe (PDF-Adresse, Grund wenn keine)."""
         host, lock = self._polite(url)
         try:
-            r = self.download_client.get(url)
+            with self.download_client.stream("GET", url, headers={"Accept": "text/html,*/*;q=0.5"}) as r:
+                if r.status_code in (401, 403, 429):
+                    return "", f"HTTP {r.status_code} (Bot-Schutz oder Login)"
+                if r.status_code != 200:
+                    return "", f"HTTP {r.status_code}"
+                body = b""
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_PAGE:
+                        break
+                final = str(r.url)
+        except httpx.HTTPError as e:
+            return "", f"nicht erreichbar ({type(e).__name__})"
+        finally:
+            self._done(host, lock)
+        html = body.decode("utf-8", "replace")
+        if "challenge-platform" in html or "Just a moment..." in html or "anubis" in html.lower()[:5000]:
+            return "", "Bot-Schutz"
+        m = META_PDF.search(html)
+        if m:
+            return httpx.URL(final).join((m.group(1) or m.group(2)).replace("&amp;", "&")).__str__(), ""
+        hm = HANDLE.search(urlsplit(final).path) or HANDLE.search(urlsplit(url).path)
+        if hm:
+            pdf = self._dspace7_pdf(final, hm.group(1))
+            if pdf:
+                return pdf, ""
+        return "", "Übersichtsseite ohne PDF-Angabe"
+
+    def _dspace7_pdf(self, page: str, handle: str) -> str:
+        """DSpace 7: Eintrag per Handle → Bündel ORIGINAL → erste PDF-Datei → Adresse zum Herunterladen."""
+        base = f"{urlsplit(page).scheme}://{urlsplit(page).netloc}/server/api"
+
+        def get(url, **params):
+            r = self._api(url, params=params or None, headers={"Accept": "application/json"})
+            try:
+                return r.json() if r is not None and r.status_code == 200 else None
+            except ValueError:
+                return None
+
+        item = get(f"{base}/pid/find", id=f"hdl:{handle}")
+        href = (((item or {}).get("_links") or {}).get("bundles") or {}).get("href")
+        bundles = get(href) if href else None
+        for b in ((bundles or {}).get("_embedded") or {}).get("bundles") or []:
+            if b.get("name") != "ORIGINAL":
+                continue
+            bs = get(((b.get("_links") or {}).get("bitstreams") or {}).get("href") or "")
+            for f in ((bs or {}).get("_embedded") or {}).get("bitstreams") or []:
+                if str(f.get("name") or "").lower().endswith(".pdf"):
+                    return ((f.get("_links") or {}).get("content") or {}).get("href") or ""
+        return ""
+
+    def fetch(self, url: str, limit: int = LARGE_PDF) -> tuple[bytes | None, str]:
+        """Datei holen – höchstens ``limit`` Bytes; grössere werden nicht ganz geladen („grosse Datei …“)."""
+        host, lock = self._polite(url)
+        try:
+            with self.download_client.stream("GET", url) as r:
+                if r.status_code in (401, 403, 429):
+                    return None, f"HTTP {r.status_code} (Zugang verweigert oder Bot-Schutz)"
+                if r.status_code != 200:
+                    return None, f"HTTP {r.status_code}"
+                size = int(r.headers.get("content-length") or 0)
+                if size > limit:
+                    return None, f"grosse Datei ({size / 1048576:.0f} MB) – nicht von selbst angehängt"
+                data = b""
+                for chunk in r.iter_bytes():
+                    data += chunk
+                    if len(data) > limit:
+                        return None, f"grosse Datei (über {limit / 1048576:.0f} MB) – nicht von selbst angehängt"
+                return data, ""
         except httpx.HTTPError as e:
             return None, f"nicht erreichbar ({type(e).__name__})"
         finally:
             self._done(host, lock)
-        if r.status_code in (401, 403):
-            return None, f"HTTP {r.status_code} (Zugang verweigert oder Bot-Schutz)"
-        if r.status_code != 200:
-            return None, f"HTTP {r.status_code}"
-        return r.content, ""
 
     def check(self, data: bytes, title: str, doi: str | None) -> str:
         """"" wenn die Datei passt, sonst der Grund."""
@@ -260,19 +392,52 @@ class Finder:
         share = sum(1 for w in words if w in text) / len(words)
         return "" if share >= TITLE_SHARE else f"anderer Text ({round(share * 100)} % der Titelwörter)"
 
-    def free_pdf(self, title: str, doi: str | None, eric: str | None = None) -> Outcome:
+    def pdf_in(self, data: bytes, title: str, doi: str | None) -> tuple[bytes | None, str]:
+        """Die passende PDF aus einer Datei: die Datei selbst oder – bei einem ZIP (ICPSR liefert „.pdf.zip“) – die
+        erste PDF darin, deren erste Seiten zum Eintrag passen. Rückgabe (PDF, Grund wenn keine)."""
+        if data[:2] != b"PK":
+            why = self.check(data, title, doi)
+            return (None, why) if why else (data, "")
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                why = "ZIP ohne PDF"
+                for info in z.infolist():
+                    if not info.filename.lower().endswith(".pdf") or info.file_size > LARGE_PDF:
+                        continue
+                    pdf = z.read(info)
+                    why = self.check(pdf, title, doi)
+                    if not why:
+                        return pdf, ""
+                return None, f"ZIP: {why}"
+        except (zipfile.BadZipFile, OSError, RuntimeError) as e:
+            return None, f"ZIP nicht lesbar ({type(e).__name__})"
+
+    def free_pdf(self, title: str, doi: str | None, eric: str | None = None, year: int | None = None) -> Outcome:
         out = Outcome()
-        for source, url in self.candidates(doi, eric):
+        for source, url in self.candidates(doi, eric, title, year):
+            page = ""
+            if url.startswith("page:"):
+                page = url[5:]
+                url, why = self.resolve_page(page)
+                if not url:
+                    out.notes.append(f"{source}: {why}")
+                    if "Bot" in why or "Login" in why:
+                        out.manual = out.manual or page
+                    continue
             data, why = self.fetch(url)
             if data is not None:
-                why = self.check(data, title, doi)
+                data, why = self.pdf_in(data, title, doi)
             if why:
                 out.notes.append(f"{source}: {why}")
+                if "Bot-Schutz" in why or "grosse Datei" in why:
+                    out.manual = out.manual or page or url
                 continue
             out.source, out.url, out.data = source, url, data
             return out
         if not out.notes:
             out.notes.append("keine freie Fassung bekannt" if doi else "ohne DOI keine freie Fassung auffindbar")
+        if not out.manual and doi:
+            out.manual = f"https://doi.org/{doi}"  # Verlagsseite – mit Hochschulzugang oft erreichbar
         return out
 
 
@@ -343,23 +508,30 @@ def find_and_attach(port, finder: Finder, targets: Sequence[Target], *, zotero: 
 
     port_backend = getattr(port, "backend", "local")
     zotero_state = "off" if not zotero else ("web" if port_backend != "local" else "")
-    if zotero and port_backend == "local" and prepared:
-        for lib in sorted({x[1].lib for x in prepared}):
-            group = [x for x in prepared if x[1].lib == lib]
-            res = port.find_fulltext(lib, [x[1].item_key for x in group])
-            if res is None:
-                zotero_state = "plugin"
-                break
-            for i, t, _, _, note, added in group:
-                if (res.get(t.item_key) or {}).get("found"):
-                    results[i] = Found(t.ref, True, "Zotero", "", note, added)
-                    counts["Zotero"] += 1
-
-    rest = [x for x in prepared if x[0] not in results]
-    with ThreadPoolExecutor(max_workers=4) as ex:  # verschiedene Server gleichzeitig, jeder höflich
-        outcomes = list(ex.map(lambda x: finder.free_pdf(
-            x[1].title or x[3].get("title") or "", x[2] or None,
-            eric_id(x[3].get("url"), x[3].get("archiveLocation"), x[3].get("extra"), x[1].url)), rest))
+    # Freie Quellen gleichzeitig mit Zotero abfragen (Zotero sucht Eintrag um Eintrag und braucht dafür am längsten);
+    # angehängt wird eine freie Fassung nur, wenn Zotero nichts fand
+    ex = ThreadPoolExecutor(max_workers=4)  # verschiedene Server gleichzeitig, jeder höflich
+    pending = {x[0]: ex.submit(lambda x: finder.free_pdf(
+        x[1].title or x[3].get("title") or "", x[2] or None,
+        eric_id(x[3].get("url"), x[3].get("archiveLocation"), x[3].get("extra"), x[1].url), x[1].year), x)
+        for x in prepared}
+    try:
+        if zotero and port_backend == "local" and prepared:
+            for lib in sorted({x[1].lib for x in prepared}):
+                group = [x for x in prepared if x[1].lib == lib]
+                res = port.find_fulltext(lib, [x[1].item_key for x in group])
+                if res is None:
+                    zotero_state = "plugin"
+                    break
+                for i, t, _, _, note, added in group:
+                    if (res.get(t.item_key) or {}).get("found"):
+                        results[i] = Found(t.ref, True, "Zotero", "", note, added)
+                        counts["Zotero"] += 1
+                        pending[i].cancel()
+        rest = [x for x in prepared if x[0] not in results]
+        outcomes = [pending[x[0]].result() for x in rest]
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
     for (i, t, doi, zdata, note, added), out in zip(rest, outcomes):
         if out.found:
             try:
@@ -372,7 +544,8 @@ def find_and_attach(port, finder: Finder, targets: Sequence[Target], *, zotero: 
         reason = "; ".join(x for x in [note, *out.notes] if x)
         if zotero_state == "":
             reason = "; ".join(x for x in ["Zotero: nichts gefunden", reason] if x)
-        results[i] = Found(t.ref, False, "", "", reason, added)
+        # Nicht gefunden: ``url`` ist die Seite zum Selbstholen (Liste „Selbst holen“), sofern es eine gibt
+        results[i] = Found(t.ref, False, "", out.manual, reason, added)
         counts["nicht gefunden"] += 1
     return [results[i] for i in range(len(targets))], zotero_state, counts
 

@@ -75,7 +75,7 @@ class Finder:
     def find_doi(self, title, year):
         return (f"10.1234/{title.split()[0].lower()}", "OpenAlex")
 
-    def free_pdf(self, title, doi, eric=None):
+    def free_pdf(self, title, doi, eric=None, year=None):
         self.asked.append(title)
         if title.startswith("Freie Fassung"):
             return Outcome(source="OpenAlex", url="https://repo.example/frei.pdf", data=b"%PDF-1.7 ...")
