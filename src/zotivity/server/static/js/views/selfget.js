@@ -3,13 +3,15 @@
 // Seite öffnet sich im normalen Browser der Person, und auf Wunsch beobachtet Zotivity den Download-Ordner und hängt
 // passende PDFs an. Beides nur mit Bewilligung (Einstellung „fulltext.browser“, aus als Standard).
 import { h } from '../core/vdom.js';
-import { state, update, ui, run, toast, openModal, closeModal } from '../core/store.js';
+import { state, update, ui, run, openModal, closeModal, saveSettings } from '../core/store.js';
 import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { fmtInt } from '../core/util.js';
 import { btn, card, notice } from '../ui/components.js';
 
 const sg = () => ui('selfget', { status: null, timer: null, plugin: null, pluginAsked: false });
+// run() meldet Fehler selbst und wirft sie weiter – hier genügt die Meldung
+const tryRun = fn => run(fn).catch(() => null);
 
 export const selfGetAllowed = () => !!(state.settings && state.settings.fulltext && state.settings.fulltext.browser);
 
@@ -37,16 +39,16 @@ export function allowDialog(onDone) {
       h('p', { class: 'muted' }, t('Du kannst das unter Einstellungen › Zotero und Export jederzeit wieder ausschalten und dort einen anderen Ordner wählen.'))),
     actions: () => [{ label: t('Abbrechen'), onClick: closeModal },
       { label: t('Bewilligen'), kind: 'primary', onClick: async () => {
-        const saved = await run(() => api.put('/api/settings', { fulltext: { browser: true } }));
+        const saved = await saveSettings({ fulltext: { browser: true } }).catch(() => null);
         closeModal();
-        if (saved) { state.settings = saved.settings || saved; update(); if (onDone) onDone(); }
+        if (saved && onDone) onDone();
       } }],
   });
 }
 
 async function openPage(url) {
   if (!selfGetAllowed()) { allowDialog(() => openPage(url)); return; }
-  await run(() => api.post('/api/fulltext/open', { url }));
+  await tryRun(() => api.post('/api/fulltext/open', { url }));
 }
 
 function poll() {
@@ -66,7 +68,7 @@ async function startWatch(ctx, entries) {
   const body = ctx.context === 'research'
     ? { context: 'research', pid: ctx.pid, refs: entries.map(e => e.ref) }
     : { context: 'index', items: entries.map(e => ({ lib: e.lib, item_key: e.item_key })) };
-  const st = await run(() => api.post('/api/fulltext/watch', body));
+  const st = await tryRun(() => api.post('/api/fulltext/watch', body));
   if (!st) return;
   sg().status = st;
   poll();
@@ -74,7 +76,8 @@ async function startWatch(ctx, entries) {
 }
 
 async function stopWatch() {
-  sg().status = await run(() => api.post('/api/fulltext/watch/stop', {}));
+  const st = await tryRun(() => api.post('/api/fulltext/watch/stop', {}));
+  if (st) sg().status = st;
   if (ctxDone) ctxDone();
   update();
 }
@@ -103,8 +106,8 @@ export function selfGetCard(entries, ctx, onAttached) {
         h('div', { class: 'small' }, t('Beobachte {f}: {a} angehängt, {o} offen.', { f: st.folder, a: fmtInt(st.attached.length), o: fmtInt(st.open) })),
         (st.unclear || []).map(u => notice('warning', t('„{f}“ passt zu mehreren Einträgen. Welcher bekommt die Datei?', { f: u.name }),
           h('div', { class: 'notice-actions' }, u.refs.map((ref, i) => btn(u.labels[i] || String(ref), { size: 'sm', onClick: async () => {
-            sg().status = await run(() => api.post('/api/fulltext/watch/assign', { file: u.file, ref }));
-            update();
+            const res = await tryRun(() => api.post('/api/fulltext/watch/assign', { file: u.file, ref }));
+            if (res) { sg().status = res; update(); }
           } }))))),
         btn(t('Beobachtung anhalten'), { size: 'sm', icon: 'stop', onClick: stopWatch }))
       : h('div', { class: 'stack-sm' },
