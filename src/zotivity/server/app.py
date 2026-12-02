@@ -1161,7 +1161,11 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
     def fulltext_watch_assign(body: dict = Body(...)):
         """Datei, die zu mehreren Einträgen passt: der von der Person gewählte bekommt sie."""
         w = selfget_state["watcher"]
-        if not w or not w.assign(str(body.get("file") or ""), body.get("ref")):
+        try:
+            ok = bool(w) and w.assign(str(body.get("file") or ""), body.get("ref"))
+        except Exception as e:  # noqa: BLE001 - z. B. Schreibfreigabe in Zotero fehlt
+            raise HTTPException(502, str(e)) from e
+        if not ok:
             raise HTTPException(409, tr("Zuordnung nicht möglich."))
         return w.status()
 

@@ -53,6 +53,27 @@ def test_watcher_attaches_unique_fits_and_asks_for_several(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.pdf", "alt.pdf", "beide.zip", "frisch.pdf", "notiz.txt"]
 
 
+def test_watcher_retries_a_file_after_a_failed_attach(tmp_path):
+    """Fehlt etwa die Schreibfreigabe in Zotero, kommt die Datei beim nächsten Blick nochmals dran (Meldung nur einmal)."""
+    now = [1000.0]
+    got, fail = [], [True]
+
+    def attach(t, name, pdf):
+        if fail[0]:
+            raise RuntimeError("Schreibzugriff auf Zotero ist noch nicht freigegeben.")
+        got.append(t["ref"])
+
+    w = selfget.Watcher(tmp_path, [{"ref": 1, "title": "Alpha"}], _match, attach, clock=lambda: now[0])
+    _file(tmp_path, "a.pdf", b"%PDF Alpha", 1010)
+    now[0] = 1020.0
+    w.scan()
+    w.scan()
+    assert got == [] and w.errors == ["a.pdf: Schreibzugriff auf Zotero ist noch nicht freigegeben."] and w.running
+    fail[0] = False
+    w.scan()
+    assert got == [1] and not w.running
+
+
 def test_watcher_ends_after_time_or_stop(tmp_path):
     now = [0.0]
     w = selfget.Watcher(tmp_path, [{"ref": 1, "title": "Alpha"}], _match, lambda *a: None, max_seconds=60,

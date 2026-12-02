@@ -90,6 +90,10 @@ export function selfGetCard(entries, ctx, onAttached) {
   if (!entries.length) return null;
   const g = sg();
   ctxDone = onAttached;
+  if (!g.statusAsked) {  // läuft schon eine Beobachtung (etwa nach dem Neuladen der Seite)? Dann weiter anzeigen
+    g.statusAsked = true;
+    api.get('/api/fulltext/watch').then(s => { g.status = s; if (s.running) poll(); update(); }).catch(() => {});
+  }
   const st = g.status;
   const running = !!(st && st.running);
   if (st && !running && st.attached && st.attached.length && onAttached && !g.reloaded) { g.reloaded = true; onAttached(); }
@@ -101,9 +105,11 @@ export function selfGetCard(entries, ctx, onAttached) {
     h('div', { class: 'stack-sm' }, entries.slice(0, 50).map(e => h('div', { key: String(e.ref), class: 'row' },
       h('div', { class: 'grow small', title: e.note || '' }, e.title || e.item_key || e.url),
       btn(t('Öffnen'), { size: 'sm', kind: 'ghost', icon: 'external', title: e.url, onClick: () => openPage(e.url) })))),
+    // z. B. fehlende Schreibfreigabe in Zotero: Zotivity versucht es beim nächsten Blick in den Ordner nochmals
+    st && st.errors && st.errors.length ? notice('warning', st.errors[st.errors.length - 1]) : null,
     running
       ? h('div', { class: 'stack-sm' },
-        h('div', { class: 'small' }, t('Beobachte {f}: {a} angehängt, {o} offen.', { f: st.folder, a: fmtInt(st.attached.length), o: fmtInt(st.open) })),
+        h('div', { class: 'small', style: { overflowWrap: 'anywhere' } }, t('Beobachte {f}: {a} angehängt, {o} offen.', { f: st.folder, a: fmtInt(st.attached.length), o: fmtInt(st.open) })),
         (st.unclear || []).map(u => notice('warning', t('„{f}“ passt zu mehreren Einträgen. Welcher bekommt die Datei?', { f: u.name }),
           h('div', { class: 'notice-actions' }, u.refs.map((ref, i) => btn(u.labels[i] || String(ref), { size: 'sm', onClick: async () => {
             const res = await tryRun(() => api.post('/api/fulltext/watch/assign', { file: u.file, ref }));

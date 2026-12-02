@@ -83,9 +83,8 @@ class Watcher:
         while self.running:
             try:
                 self.scan()
-            except Exception as e:  # noqa: BLE001 - die Beobachtung soll an einer Datei nicht scheitern
-                log.warning("Download-Ordner: %s", e)
-                self.errors.append(str(e))
+            except Exception as e:  # noqa: BLE001 - die Beobachtung soll am Ordner nicht scheitern
+                self._error(str(e))
             time.sleep(self.interval)
         self.stopped = True
 
@@ -106,7 +105,16 @@ class Watcher:
             if self.clock() - st.st_mtime < 1.5:  # wird womöglich noch geschrieben
                 continue
             self.seen.add(str(f))
-            self.consider(f)
+            try:
+                self.consider(f)
+            except Exception as e:  # noqa: BLE001 - z. B. Schreibfreigabe fehlt: beim nächsten Blick nochmals versuchen
+                self.seen.discard(str(f))
+                self._error(f"{f.name}: {e}")
+
+    def _error(self, msg: str) -> None:
+        if not self.errors or self.errors[-1] != msg:  # dieselbe Meldung alle paar Sekunden nur einmal
+            log.warning("Download-Ordner: %s", msg)
+            self.errors.append(msg)
 
     def consider(self, f: Path) -> None:
         data = f.read_bytes()
