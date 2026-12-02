@@ -8,7 +8,7 @@
 - Konzeptblöcke (Konzept 3.2): aus dem Projekttext Blöcke mit Suchbegriffen, MeSH und PsycInfo-Schlagwörtern. Auch
   das nur als Vorschlag; Schlagwörter müssen geprüft werden, weil Sprachmodelle Einträge erfinden können.
 
-Antworten des Modells werden immer geprüft (unbekannte IDs, falsche Klassen, Datenbanken ausserhalb des Katalogs fallen
+Antworten des Modells werden immer geprüft (unbekannte oder verwechselte Nummern, falsche Klassen, Datenbanken ausserhalb des Katalogs fallen
 weg) – auch wenn der Adapter strukturierte Ausgaben nach Schema liefert.
 """
 
@@ -33,13 +33,14 @@ SCREENING_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "id": {"type": "integer"},
+                    "nr": {"type": "integer"},
+                    "title": {"type": "string"},
                     "label": {"type": "string", "enum": list(LABELS)},
                     "folder": {"type": "integer", "enum": list(range(MAX_FOLDERS + 1))},
                     "criterion": {"type": "string"},
                     "reason": {"type": "string"},
                 },
-                "required": ["id", "label", "folder", "criterion", "reason"],
+                "required": ["nr", "title", "label", "folder", "criterion", "reason"],
                 "additionalProperties": False,
             },
         },
@@ -82,18 +83,19 @@ def screening_system(project: dict) -> str:
         "- „grenzfall“: liegt an der Grenze eines Kriteriums – etwa wenn eine Arbeit gerade die Schwelle zwischen einem "
         "eingeschlossenen und einem ausgeschlossenen Phänomen untersucht – oder die Angaben reichen für ein Urteil nicht.",
         "Fehlt das Abstract, urteile nur nach dem Titel und wähle im Zweifel „grenzfall“.",
-        "Gib je Treffer an: id (wie angegeben), label, folder (Nummer des passenden Zielordners aus der Liste, sonst 0), criterion (das "
+        "Gib je Treffer an: nr (die Nummer des Treffers, wie angegeben), title (die ersten fünf Wörter seines Titels, "
+        "wörtlich), label, folder (Nummer des passenden Zielordners aus der Liste, sonst 0), criterion (das "
         "Kriterium, auf das sich das Urteil stützt, kurz zitiert) und reason (genau ein Satz Begründung).",
         "Beurteile jeden Treffer der Liste genau einmal.",
     ]
     return "\n".join(parts)
 
 
-def _item_block(it: dict) -> str:
+def _item_block(it: dict, nr: int | None = None) -> str:
     meta = ", ".join(str(x) for x in (it.get("journal"), it.get("year")) if x)
     abstract = (it.get("abstract") or "").strip()
     return "\n".join([
-        f"id: {it['id']}",
+        f"Nr. {nr if nr is not None else 1}",
         f"Titel: {it.get('title') or '(ohne Titel)'}",
         f"Erschienen: {meta or '–'}",
         f"Abstract: {abstract if len(abstract) >= 50 else '(kein Abstract – nur Titel)'}",
@@ -101,34 +103,70 @@ def _item_block(it: dict) -> str:
 
 
 def screening_prompt(items: list[dict]) -> str:
-    return f"Beurteile diese {len(items)} Treffer:\n\n" + "\n\n".join(_item_block(it) for it in items)
+    """Kurze Nummern je Stapel (1, 2, 3 …) statt Datenbank-Nummern: Lange, ähnliche Nummern (22338, 22238) verwechselt
+    ein Modell leicht – dann landet ein Urteil beim falschen Treffer."""
+    return f"Beurteile diese {len(items)} Treffer:\n\n" + "\n\n".join(_item_block(it, i + 1) for i, it in enumerate(items))
 
 
-def parse_screening(result: object, ids: list[int], folder_slots: set[int]) -> list[dict]:
-    """Antwort prüfen. Für jede angefragte ID genau ein Eintrag; fehlt eine, bleibt der Vorschlag leer."""
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", (text or "").casefold())
+
+
+def title_matches(echo: str, title: str) -> bool:
+    """Passt die zurückgegebene Titelangabe (die ersten Wörter) zum Titel? Leer: nicht prüfbar, gilt als passend."""
+    said = _words(echo)[:6]
+    if not said:
+        return True
+    head = _words(title)[:max(10, len(said) + 4)]
+    if not head:
+        return True
+    return sum(1 for w in said if w in head) >= max(1, math.ceil(0.6 * len(said)))
+
+
+def parse_screening(result: object, items: list[dict], folder_slots: set[int]) -> tuple[list[dict], list[int]]:
+    """Antwort prüfen. Jeder Treffer des Stapels bekommt höchstens ein Urteil:
+    - Die Nummer bezieht sich auf die Stelle im Stapel (1 …); der zurückgegebene Titelanfang muss zum Treffer passen.
+      Passt er nicht, aber eindeutig zu einem anderen Treffer des Stapels, gilt das Urteil diesem.
+    - Beanspruchen zwei Antworten denselben Treffer, gilt keine – lieber nachfragen als raten.
+    Rückgabe: je Treffer eine Zeile (ohne gültige Antwort mit leerem Label) und die IDs der Treffer, deren Antwort
+    fehlte oder wegen Nummer/Titel verworfen wurde (die lohnt es, einzeln nachzufragen)."""
     raw = result.get("items") if isinstance(result, dict) else result if isinstance(result, list) else []
-    by_id: dict[int, dict] = {}
+    claims: dict[int, list[dict]] = {}
     for x in raw or []:
         if not isinstance(x, dict):
             continue
         try:
-            rid = int(x.get("id"))
+            nr = int(x.get("nr", x.get("id")))
         except (TypeError, ValueError):
-            continue
-        label = LABELS.get(str(x.get("label", "")).strip().lower())
-        if rid not in ids or not label or rid in by_id:
+            nr = 0
+        echo = str(x.get("title") or "")
+        pos = nr - 1 if 1 <= nr <= len(items) else None
+        if pos is None or not title_matches(echo, items[pos].get("title") or ""):
+            fits = [i for i, it in enumerate(items) if _words(echo) and title_matches(echo, it.get("title") or "")]
+            pos = fits[0] if len(fits) == 1 else None
+        if pos is not None:
+            claims.setdefault(pos, []).append(x)
+    rows, unclear = [], []
+    for pos, it in enumerate(items):
+        got = claims.get(pos) or []
+        x = got[0] if len(got) == 1 else None
+        label = LABELS.get(str(x.get("label", "")).strip().lower()) if x else None
+        if not label:
+            if not x:
+                unclear.append(it["id"])
+            rows.append({"id": it["id"], "label": "", "folder": None, "criterion": "", "reason": ""})
             continue
         try:
             folder = int(x.get("folder") or 0)
         except (TypeError, ValueError):
             folder = 0
-        by_id[rid] = {
-            "id": rid, "label": label,
+        rows.append({
+            "id": it["id"], "label": label,
             "folder": folder if folder in folder_slots and label != "exclude" else None,
             "criterion": str(x.get("criterion") or "").strip()[:200],
             "reason": " ".join(str(x.get("reason") or "").split())[:400],
-        }
-    return [by_id.get(rid, {"id": rid, "label": "", "folder": None, "criterion": "", "reason": ""}) for rid in ids]
+        })
+    return rows, unclear
 
 
 # ------------------------------------------------------------------------------------------- Datenbanken
@@ -470,7 +508,7 @@ def parse_report(result: object, facts: str) -> dict:
 # darüber). Die Anbieter zählen leicht verschieden. Hinaus: Erfahrungswerte bei Aufwand „low“, Denken eingerechnet.
 CHARS_PER_TOKEN = 3.8
 CHARS_PER_TOKEN_TEXT = 4.5
-OUT_PER_RECORD = 90
+OUT_PER_RECORD = 100  # mit Nummer und Titelanfang
 OUT_EST = {"sources": 450, "blocks": 1500, "folders": 350, "report": 900}
 
 

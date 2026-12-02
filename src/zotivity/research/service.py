@@ -227,7 +227,11 @@ class ResearchService:
         queries = self.queries(pid)
         included = [it for it in items if status_of(it) == "include"]
         fulltexts = self.store.fulltexts(pid)
+        asked = self.store.ai_suggestions(pid)
+        stamps = self._suspect_stamps(asked)
         return {
+            # KI-Vorschläge aus Stapeln vor 1.3.4 mit fehlenden Antworten: können beim falschen Treffer stehen
+            "ai_suspect": sum(1 for it in visible if self._ai_kind(asked.get(it["id"]), stamps) == "suspect"),
             "sources": dict(Counter(s for it in items for s in it["sources"])),
             "pool": len(items),
             "visible": len(visible),
@@ -829,7 +833,23 @@ class ResearchService:
         return self.chat
 
     AI_SCOPES = ("open", "borderline", "all")
-    AI_REDO = ("", "failed", "all")  # nur neue | auch ohne gültige Antwort | auch mit Vorschlag
+    # nur neue | auch ohne gültige Antwort | dazu Vorschläge aus Stapeln mit fehlenden Antworten | auch mit Vorschlag
+    AI_REDO = ("", "failed", "suspect", "all")
+
+    @staticmethod
+    def _ai_kind(a: dict | None, suspect_stamps: set) -> str:
+        """new: nie gefragt; failed: ohne gültige Antwort; suspect: Vorschlag aus einem Stapel vor 1.3.4, in dem
+        Antworten fehlten – dort konnte das Modell Nummern verwechseln und ein Urteil beim falschen Treffer landen;
+        done: mit Vorschlag."""
+        if a is None:
+            return "new"
+        if not a["label"]:
+            return "failed"
+        return "suspect" if not a.get("checked") and a["at"] in suspect_stamps else "done"
+
+    @staticmethod
+    def _suspect_stamps(asked: dict) -> set:
+        return {a["at"] for a in asked.values() if not a["label"] and not a.get("checked")}
 
     @staticmethod
     def _ai_scope(items: list[dict], scope: str) -> list[dict]:
@@ -848,6 +868,7 @@ class ResearchService:
         if lang:
             items = [it for it in items if lang_matches(it, lang)]
         asked = self.store.ai_suggestions(pid)
+        stamps = self._suspect_stamps(asked)
 
         def todo(it):
             a = asked.get(it["id"])
@@ -855,7 +876,8 @@ class ResearchService:
                 return True
             if not redo or a["at"] >= since:
                 return False
-            return redo == "all" or not a["label"]
+            kind = self._ai_kind(a, stamps)
+            return redo == "all" or kind == "failed" or (redo == "suspect" and kind == "suspect")
 
         # abwechselnd erst unter den Treffern, die wirklich drankommen (ohne ausgeblendete und schon gefragte)
         return balanced([it for it in self._ai_scope(items, scope) if todo(it)])
@@ -869,11 +891,12 @@ class ResearchService:
         if lang:
             items = [it for it in items if lang_matches(it, lang)]
         asked = self.store.ai_suggestions(pid)
+        stamps = self._suspect_stamps(asked)
 
         def kind(it):
-            a = asked.get(it["id"])
-            return "new" if a is None else "done" if a["label"] else "failed"
+            return self._ai_kind(asked.get(it["id"]), stamps)
 
+        kinds = ("new", "failed", "suspect", "done")
         scopes = {}
         for scope in self.AI_SCOPES:
             sel = self._ai_scope(items, scope)
@@ -881,7 +904,7 @@ class ResearchService:
             tok = Counter()
             for it in sel:
                 tok[kind(it)] += ai_mod.item_tokens(it)
-            scopes[scope] = {**{k: c[k] for k in ("new", "failed", "done")}, "tokens": {k: tok[k] for k in ("new", "failed", "done")}}
+            scopes[scope] = {**{k: c[k] for k in kinds}, "tokens": {k: tok[k] for k in kinds}}
         p = self.store.project(pid)
         return {"scopes": scopes, "lang": lang, "languages": langs, "batch": ai_mod.BATCH,
                 "system_tokens": ai_mod.screening_system_tokens(p),
@@ -902,12 +925,20 @@ class ResearchService:
         batch = todo[:max(1, min(limit, 50))]
         if not batch:
             return {"processed": 0, "remaining": 0, "counts": {}, "since": since, **self.ai_status()}
-        ids = [it["id"] for it in batch]
         slots = {int(f["slot"]) for f in p["folder_map"] or []}
         before = self._snapshot()
-        result = chat.complete_json(ai_mod.screening_system(p), ai_mod.screening_prompt(batch), ai_mod.SCREENING_SCHEMA)
+        system = ai_mod.screening_system(p)
+        result = chat.complete_json(system, ai_mod.screening_prompt(batch), ai_mod.SCREENING_SCHEMA)
+        rows, unclear = ai_mod.parse_screening(result, batch, slots)
+        # Fehlende oder verworfene Antworten (Nummer oder Titel passten nicht) einmal gesondert nachfragen – nicht bei
+        # einem ganz leeren Ergebnis, das wäre nur derselbe Fehler zum doppelten Preis
+        if unclear and len(unclear) < len(batch):
+            again = [it for it in batch if it["id"] in set(unclear)]
+            rows2, _ = ai_mod.parse_screening(
+                chat.complete_json(system, ai_mod.screening_prompt(again), ai_mod.SCREENING_SCHEMA), again, slots)
+            fixed = {r["id"]: r for r in rows2 if r["label"]}
+            rows = [fixed.get(r["id"], r) for r in rows]
         spent = self._used_since(before)
-        rows = ai_mod.parse_screening(result, ids, slots)
         model = self._model()
         self.store.set_ai_suggestions(pid, rows, model)
         counts = dict(Counter(r["label"] or "keine Antwort" for r in rows))

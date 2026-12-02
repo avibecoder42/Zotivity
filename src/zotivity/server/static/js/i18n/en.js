@@ -2857,4 +2857,11 @@ export default {
   'Vor dem Indexieren auf Scans prüfen': 'Check for scans before indexing',
   'Ist die Texterkennung aus, prüft ein Lauf von Hand die offenen PDFs kurz und fragt, ob sie eingeschaltet werden soll.': 'If text recognition is off, a manual run quickly checks the open PDFs and asks whether to switch it on.',
   'Zusammen {p} Seiten, Texterkennung etwa 1 Minute.': 'Together {p} pages, text recognition about 1 minute.',
+  // 1.3.4
+  '{n} Treffer blieben ohne gültige Antwort – sie lassen sich noch einmal fragen.': '{n} records got no valid answer – you can ask again for them.',
+  'Nochmals beurteilen …': 'Assess again …',
+  '{n} Vorschläge stammen aus älteren Läufen, in denen Antworten fehlten. Dort konnte das Modell Nummern verwechseln, sodass ein Urteil beim falschen Treffer steht. Lass sie neu einordnen und prüfe Entscheide, die du danach getroffen hast.': '{n} suggestions come from earlier runs in which answers were missing. There the model could mix up numbers, so a verdict may sit with the wrong record. Have them assessed again and check decisions you made based on them.',
+  'Diese Vorschläge neu einordnen lassen ({n})': 'Assess these suggestions again ({n})',
+  '{n} unsicher zugeordnet': '{n} uncertain matches',
+  'Vorschläge aus älteren Läufen, in denen Antworten fehlten: Ein Urteil kann beim falschen Treffer stehen. Neu einordnen lassen …': 'Suggestions from earlier runs in which answers were missing: a verdict may sit with the wrong record. Assess again …',
 };

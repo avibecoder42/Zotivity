@@ -40,21 +40,22 @@ class FakeChat:
 
 
 def ids_in(prompt):
-    return [int(x) for x in re.findall(r"^id: (\d+)$", prompt, re.M)]
+    """Die kurzen Nummern des Stapels (1, 2, 3 …)."""
+    return [int(x) for x in re.findall(r"^Nr\. (\d+)$", prompt, re.M)]
 
 
 @pytest.fixture
 def ai_service(store, sim, zotero):
     def responder(system, prompt, schema):
         ids = ids_in(prompt)
-        items = [{"id": ids[0], "label": "passend", "folder": 2, "criterion": "alltägliche Onlineaggressionen",
+        items = [{"nr": ids[0], "label": "passend", "folder": 2, "criterion": "alltägliche Onlineaggressionen",
                   "reason": "Untersucht Konflikte unter Jugendlichen online."}]
         if len(ids) > 1:
-            items.append({"id": ids[1], "label": "grenzfall", "folder": 1, "criterion": "manifestes Cyberbullying",
+            items.append({"nr": ids[1], "label": "grenzfall", "folder": 1, "criterion": "manifestes Cyberbullying",
                           "reason": "Grenze zwischen Spass und Cyberbullying."})
         if len(ids) > 2:
-            items.append({"id": ids[2], "label": "vielleicht", "folder": 0, "criterion": "", "reason": "?"})
-        items.append({"id": 99999, "label": "passend", "folder": 1, "criterion": "", "reason": "erfunden"})
+            items.append({"nr": ids[2], "label": "vielleicht", "folder": 0, "criterion": "", "reason": "?"})
+        items.append({"nr": 99999, "label": "passend", "folder": 1, "criterion": "", "reason": "erfunden"})
         return {"items": items}
 
     chat = FakeChat(responder)
@@ -82,7 +83,8 @@ def test_ai_screen_stores_checked_suggestions(ai_service):
     assert schema == SCREENING_SCHEMA
     assert "Ausschlusskriterien:\n- manifestes Cyberbullying" not in system or "Cyberbullying" in system
     assert "2: Rollen" in system and "Fragestellung: Wie gehen Jugendliche" in system
-    assert "(kein Abstract – nur Titel)" in prompt and "id: 99999" not in prompt
+    assert "(kein Abstract – nur Titel)" in prompt and "Nr. 1\nTitel: " in prompt and "id: " not in prompt
+    assert len(chat.calls) == 1  # ungültige Klasse: kein zweites Nachfragen
     ai = svc.store.ai_suggestions(pid)
     first, second, third = sorted(ai)
     assert ai[first]["label"] == "include" and ai[first]["folder"] == 2 and ai[first]["model"] == "claude-test"
@@ -110,6 +112,61 @@ def test_ai_screen_stores_checked_suggestions(ai_service):
 
 def counts(scope):
     return {k: scope[k] for k in ("new", "failed", "done")}
+
+
+def test_parse_screening_checks_numbers_and_titles():
+    from zotivity.research.ai import parse_screening
+
+    items = [{"id": 22338, "title": "Revisiting broken windows theory"},
+             {"id": 22238, "title": "Active school travel in Mexico"},
+             {"id": 7, "title": "Fear of crime in time and place"}]
+    ans = {"items": [
+        # falsche Nummer, aber der Titel gehört eindeutig zum ersten Treffer
+        {"nr": 2, "title": "Revisiting broken windows", "label": "passend", "folder": 0, "criterion": "", "reason": "a"},
+        {"nr": 2, "title": "Active school travel in", "label": "nicht passend", "folder": 0, "criterion": "", "reason": "b"},
+        # zwei Antworten für denselben Treffer: keine gilt
+        {"nr": 3, "title": "Fear of crime in", "label": "passend", "folder": 0, "criterion": "", "reason": "c"},
+        {"nr": 3, "title": "", "label": "nicht passend", "folder": 0, "criterion": "", "reason": "d"},
+        {"nr": 1, "title": "Something else entirely", "label": "passend", "folder": 0, "criterion": "", "reason": "e"},
+    ]}
+    rows, unclear = parse_screening(ans, items, set())
+    assert [(r["id"], r["label"], r["reason"]) for r in rows] == [
+        (22338, "include", "a"), (22238, "exclude", "b"), (7, "", "")]
+    assert unclear == [7]
+
+
+def test_missing_answers_are_asked_again(store, sim, zotero):
+    def responder(system, prompt, schema):
+        nrs = ids_in(prompt)
+        titles = re.findall(r"^Titel: (.*)$", prompt, re.M)
+        if len(nrs) == 3:  # erster Versuch: die Nummern von zwei Treffern verwechselt (gleiche Nummer)
+            return {"items": [{"nr": 1, "title": titles[0][:30], "label": "passend", "folder": 0, "criterion": "", "reason": "1"},
+                              {"nr": 1, "title": "", "label": "nicht passend", "folder": 0, "criterion": "", "reason": "x"},
+                              {"nr": 3, "title": titles[2][:30], "label": "nicht passend", "folder": 0, "criterion": "", "reason": "3"}]}
+        return {"items": [{"nr": n, "title": t, "label": "grenzfall", "folder": 0, "criterion": "", "reason": "nach"}
+                          for n, t in zip(nrs, titles)]}
+
+    chat = FakeChat(responder)
+    svc = ResearchService(store, MemoryKeyStore(), {"web": zotero}, http=sim.http(), chat=chat)
+    pid = pool(svc)
+    r = svc.ai_screen(pid)
+    assert len(chat.calls) == 2 and r["counts"] == {"borderline": 2, "exclude": 1}
+    assert len(ids_in(chat.calls[1][1])) == 2  # nur die beiden unklaren Treffer noch einmal
+    assert all(a["checked"] for a in svc.store.ai_suggestions(pid).values())
+
+
+def test_suspect_suggestions_from_old_runs(ai_service):
+    svc, _ = ai_service
+    pid = pool(svc)
+    svc.ai_screen(pid)  # passend, Grenzfall, ohne gültige Antwort
+    with svc.store.tx() as db:  # so sah ein Lauf vor 1.3.4 aus: ungeprüft, im selben Stapel fehlte eine Antwort
+        db.execute("UPDATE ai_suggestion SET checked = 0, at = '2000-01-01T00:00:00'")
+    plan = svc.ai_plan(pid)["scopes"]["open"]
+    assert {k: plan[k] for k in ("new", "failed", "suspect", "done")} == {"new": 0, "failed": 1, "suspect": 2, "done": 0}
+    assert svc.summary(pid)["ai_suspect"] == 2
+    r = svc.ai_screen(pid, redo="suspect")  # fragt die ohne gültige Antwort mit
+    assert r["processed"] == 3 and svc.summary(pid)["ai_suspect"] == 0
+    assert svc.ai_plan(pid)["scopes"]["open"]["suspect"] == 0
 
 
 def test_ai_redo_and_scope(ai_service):
@@ -371,7 +428,7 @@ def test_token_estimates_and_usage(store, sim, zotero):
         ids = ids_in(prompt)
         if "disciplines" in schema["properties"]:
             return {"disciplines": ["social"], "sources": [{"id": "openalex", "reason": "Basis."}], "note": ""}
-        return {"items": [{"id": i, "label": "passend", "folder": 0, "criterion": "", "reason": "ok"} for i in ids]}
+        return {"items": [{"nr": i, "label": "passend", "folder": 0, "criterion": "", "reason": "ok"} for i in ids]}
 
     chat = FakeChat(responder)
     chat.model = "claude-opus-5-5"
@@ -380,7 +437,7 @@ def test_token_estimates_and_usage(store, sim, zotero):
     plan = svc.ai_plan(pid)
     tok = plan["scopes"]["open"]["tokens"]
     assert tok["new"] > 50 and tok["failed"] == tok["done"] == 0 and plan["system_tokens"] > 100
-    assert plan["out_per_record"] == 90 and tuple(plan["prices"]) == (4.0, 20.0, 0.2)
+    assert plan["out_per_record"] == 100 and tuple(plan["prices"]) == (4.0, 20.0, 0.2)
 
     r = svc.ai_screen(pid)
     assert (r["used"]["input"], r["used"]["output"], r["used"]["cached"], r["used"]["requests"]) == (1200, 150, 200, 1)

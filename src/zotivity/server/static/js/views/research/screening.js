@@ -352,8 +352,11 @@ async function aiRun(scope, redo, total, lang = '') {
     invalidate('queue', 'pool');
     refreshSummary();
     if (r0.done) {
-      toast(t('KI-Vorschläge für {n} Treffer ({c}). Verbrauch: {u}.', { n: fmtInt(r0.done), c: countsText(r0.counts), u: tokenText(r0.used, false) }),
-        'success', 15000);
+      const missing = r0.counts['keine Antwort'] || 0;
+      toast(t('KI-Vorschläge für {n} Treffer ({c}). Verbrauch: {u}.', { n: fmtInt(r0.done), c: countsText(r0.counts), u: tokenText(r0.used, false) })
+        + (missing ? ` ${t('{n} Treffer blieben ohne gültige Antwort – sie lassen sich noch einmal fragen.', { n: fmtInt(missing) })}` : ''),
+      missing ? 'warning' : 'success', missing ? 30000 : 15000,
+      missing ? { label: t('Nochmals beurteilen …'), onClick: aiStartDialog } : null);
     }
     update();
   }
@@ -361,14 +364,16 @@ async function aiRun(scope, redo, total, lang = '') {
 
 function aiStartDialog() {
   const s = rs();
-  const d = { plan: null, scope: 'open', failed: true, again: false, lang: sc().lang || '' };
+  const d = { plan: null, scope: 'open', failed: true, suspect: true, again: false, lang: sc().lang || '' };
   const loadPlan = () => run(() => api.get(`${R}/projects/${s.pid}/ai/plan${d.lang ? `?lang=${encodeURIComponent(d.lang)}` : ''}`))
     .then(r => { d.plan = r; update(); }).catch(() => closeModal());
   loadPlan();
-  const redo = () => (d.again ? 'all' : d.failed ? 'failed' : '');
+  const redo = () => (d.again ? 'all' : d.suspect && d.plan.scopes[d.scope].suspect ? 'suspect' : d.failed ? 'failed' : '');
+  // „suspect“ fragt die ohne gültige Antwort immer mit: Dort fehlt meist genau das Urteil, das beim falschen Treffer landete
+  const failedOn = () => d.failed || d.again || (d.suspect && d.plan.scopes[d.scope].suspect);
   const count = () => {
     const c = d.plan.scopes[d.scope];
-    return c.new + (d.failed || d.again ? c.failed : 0) + (d.again ? c.done : 0);
+    return c.new + (failedOn() ? c.failed : 0) + (d.suspect || d.again ? c.suspect || 0 : 0) + (d.again ? c.done : 0);
   };
   const scopeLabel = { open: t('offene'), borderline: t('offene Grenzfälle'), all: t('alle sichtbaren (auch entschiedene)') };
   openModal({
@@ -378,7 +383,7 @@ function aiStartDialog() {
       const c = d.plan.scopes[d.scope];
       const n = count();
       const tk = c.tokens || {};
-      const inTok = (tk.new || 0) + (d.failed || d.again ? tk.failed || 0 : 0) + (d.again ? tk.done || 0 : 0)
+      const inTok = (tk.new || 0) + (failedOn() ? tk.failed || 0 : 0) + (d.suspect || d.again ? tk.suspect || 0 : 0) + (d.again ? tk.done || 0 : 0)
         + Math.ceil(n / d.plan.batch) * (d.plan.system_tokens || 0);
       const outTok = n * (d.plan.out_per_record || 0);
       const est = { input: inTok, output: outTok, cost: costOf(d.plan.prices, inTok, outTok) };
@@ -392,8 +397,11 @@ function aiStartDialog() {
           options: langOptions(d.plan.languages, d.lang), onChange: v => { d.lang = v; d.plan = null; update(); loadPlan(); } }),
         { hint: t('Die Treffer kommen nach Quellen abwechselnd dran; ein früh angehaltener Lauf trifft so alle Quellen.') }) : null,
         h('div', { class: 'muted small' }, t('{n} noch ohne Vorschlag · {f} ohne gültige Antwort · {d} mit Vorschlag',
-          { n: fmtInt(c.new), f: fmtInt(c.failed), d: fmtInt(c.done) })),
-        c.failed ? checkbox({ checked: d.failed || d.again, disabled: d.again, label: t('Treffer ohne gültige Antwort noch einmal fragen ({n})', { n: fmtInt(c.failed) }),
+          { n: fmtInt(c.new), f: fmtInt(c.failed), d: fmtInt(c.done + (c.suspect || 0)) })),
+        c.suspect ? notice('warning', t('{n} Vorschläge stammen aus älteren Läufen, in denen Antworten fehlten. Dort konnte das Modell Nummern verwechseln, sodass ein Urteil beim falschen Treffer steht. Lass sie neu einordnen und prüfe Entscheide, die du danach getroffen hast.', { n: fmtInt(c.suspect) })) : null,
+        c.suspect ? checkbox({ checked: d.suspect || d.again, disabled: d.again, label: t('Diese Vorschläge neu einordnen lassen ({n})', { n: fmtInt(c.suspect) }),
+          onChange: v => { d.suspect = v; update(); } }) : null,
+        c.failed ? checkbox({ checked: failedOn(), disabled: d.again || (d.suspect && !!c.suspect), label: t('Treffer ohne gültige Antwort noch einmal fragen ({n})', { n: fmtInt(c.failed) }),
           onChange: v => { d.failed = v; update(); } }) : null,
         c.done ? checkbox({ checked: d.again, label: t('Vorhandene Vorschläge neu einordnen lassen ({n}), z. B. nach geänderten Kriterien', { n: fmtInt(c.done) }),
           onChange: v => { d.again = v; update(); } }) : null,
@@ -448,6 +456,8 @@ function aiBar(queue) {
         : h('div', { class: 'chips' }, chip('ai_include', AI_LABELS.include()), chip('ai_borderline', AI_LABELS.borderline()),
           chip('ai_exclude', AI_LABELS.exclude()), chip('ai_none', t('ohne Vorschlag'))),
     h('span', { class: 'spacer' }),
+    sum.ai_suspect ? btn(t('{n} unsicher zugeordnet', { n: fmtInt(sum.ai_suspect) }), { size: 'sm', icon: 'alert', onClick: aiStartDialog,
+      title: t('Vorschläge aus älteren Läufen, in denen Antworten fehlten: Ein Urteil kann beim falschen Treffer stehen. Neu einordnen lassen …') }) : null,
     btn(t('Vorschläge holen …'), { size: 'sm', icon: 'ai', kind: 'ai', onClick: aiStartDialog,
       title: c.none ? t('{n} offene Treffer haben noch keinen Vorschlag', { n: fmtInt(c.none) }) : '' }),
     meta);

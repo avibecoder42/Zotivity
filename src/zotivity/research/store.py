@@ -17,7 +17,8 @@ Sperre (FastAPI ruft synchrone Endpunkte aus einem Thread-Pool auf).
   mit Grund) und zuletzt bekannt, ob in Zotero ein Volltext liegt
 
 Schema-Version 2 (Phase 2a): decision.borderline/borderline_reason und rule_review; Version 3 (Phase 2b):
-ai_suggestion; Version 5: fulltext und run.searched_on (Tag der Suche in der Datenbank bei RIS-Importen). Ältere Dateien
+ai_suggestion; Version 5: fulltext und run.searched_on (Tag der Suche in der Datenbank bei RIS-Importen); Version 7:
+ai_suggestion.checked (Nummer und Titel der Antwort geprüft, ab 1.3.4). Ältere Dateien
 werden beim Öffnen ergänzt.
 """
 
@@ -33,7 +34,7 @@ from pathlib import Path
 from .errors import NotFound
 from .records import dedup_keys, merge, normalize, same_work
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS project(
@@ -90,7 +91,7 @@ CREATE TABLE IF NOT EXISTS ai_suggestion(
   project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   record_id INTEGER NOT NULL REFERENCES record(id) ON DELETE CASCADE, label TEXT NOT NULL DEFAULT '',
   folder INTEGER, reason TEXT NOT NULL DEFAULT '', criterion TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
-  at TEXT NOT NULL, PRIMARY KEY(project_id, record_id));
+  at TEXT NOT NULL, checked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project_id, record_id));
 CREATE TABLE IF NOT EXISTS fulltext(
   project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   record_id INTEGER NOT NULL REFERENCES record(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT '',
@@ -166,6 +167,9 @@ class Store:
         for col in ("found_via", "found_url", "find_note", "find_at"):
             if col not in ft:
                 self._db.execute(f"ALTER TABLE fulltext ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        # v7: KI-Vorschlag mit geprüfter Zuordnung (kurze Nummer und Titelanfang); ältere können verwechselt sein
+        if "checked" not in {r["name"] for r in self._db.execute("PRAGMA table_info(ai_suggestion)")}:
+            self._db.execute("ALTER TABLE ai_suggestion ADD COLUMN checked INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         with self._lock:
@@ -553,12 +557,12 @@ class Store:
         stamp = now()
         with self.tx() as db:
             db.executemany("INSERT OR REPLACE INTO ai_suggestion(project_id, record_id, label, folder, reason, criterion, "
-                           "model, at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                           "model, at, checked) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1)",
                            [(pid, r["id"], r.get("label") or "", r.get("folder"), r.get("reason") or "",
                              r.get("criterion") or "", model, stamp) for r in rows])
 
     def ai_suggestions(self, pid: int) -> dict[int, dict]:
-        return {r["record_id"]: {k: r[k] for k in ("label", "folder", "reason", "criterion", "model", "at")}
+        return {r["record_id"]: {k: r[k] for k in ("label", "folder", "reason", "criterion", "model", "at", "checked")}
                 for r in self.q("SELECT * FROM ai_suggestion WHERE project_id = ?", (pid,))}
 
     def clear_ai_suggestions(self, pid: int) -> None:
