@@ -312,7 +312,7 @@ Zotero. Every database search belongs to a Zotivity project (the project page sh
 - **AI suggestions are optional** (screening, databases, concept blocks, subfolders) and use the model of the
   pre-selection in literature reviews (*Settings → Expert → Literature review*: helper or main model). Only titles,
   journal, year and abstracts plus the project text are sent; before each run the app shows the estimated tokens and –
-  with prices entered – the costs. Decisions are made by hand; suggestion and decision are both logged.
+  if a price is known – the costs. Decisions are made by hand; suggestion and decision are both logged.
 - **Databases only via legal routes:** official interfaces, access unlocked by your institution, or RIS export by
   hand – no browser automation.
 - **PRISMA:** database search covers searching and selection. It does not cover data extraction, risk of bias or synthesis,
@@ -334,7 +334,7 @@ five steps:
    Zotero collection.
 3. **Evaluate one by one:** an evaluation sheet per text (question, theory, method, sample, country, findings,
    limitations, key quotations with page numbers) – stored in the index and as a note on the Zotero item. Before you
-   start, input, output and reasoning tokens and – with prices entered – the estimated costs are shown.
+   start, input, output and reasoning tokens and – if a price is known – the estimated costs are shown.
 4. **Synthesis:** an editable outline, then section-by-section writing with citations `[@KEY, p. x]`.
 5. **Check:** every citation is checked against the selected texts, verbatim quotations against the original text;
    truncated sections are detected and can be rewritten. Output as Markdown, Word, LaTeX or a note in Zotero, with an
@@ -356,9 +356,13 @@ work (see [the risk of deskilling](#use-it-as-a-tool--the-risk-of-deskilling)).
   everything stays local. Hugging Face is contacted only for downloads you start and for the model name search.
   Database search sends search strings to the databases you choose and, for AI suggestions, titles and abstracts of
   the records plus the project text to the language model.
-- **The update check** is the only connection Zotivity makes on its own: at start-up it fetches the small file
-  `zotivity-update.json` of the latest release from GitHub. Turn it off during installation (checkbox "Check for
-  updates at start-up") or under Settings → Program & data. Details: [privacy policy](PRIVACY.md).
+- **The update check and the model info** are the only connections Zotivity makes on its own: at start-up it
+  fetches the small file `zotivity-update.json` of the latest release from GitHub and, at most once a day,
+  `model-info.json` (prices, output limits, model recommendations) from this repository. Turn the update check off
+  during installation (checkbox "Check for updates at start-up") or under Settings → Program & data, the model info
+  under Settings → Language models. Details: [privacy policy](PRIVACY.md).
+- **Costs (estimate)** are calculated on your computer from the tokens the providers report; `usage.sqlite3` in the
+  data folder keeps only numbers per call (time, model, tokens, estimated costs), no texts.
 - **Backups** stay on your computer unless you choose a folder under Settings → Index (e.g. switchdrive): then
   index, database searches, settings and own citation styles are copied there; API keys never are.
 - **Figures** (optional): the caption, page text and, for models that understand images, an image of the figure go

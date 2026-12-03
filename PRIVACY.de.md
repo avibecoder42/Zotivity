@@ -1,11 +1,15 @@
 # Datenschutz bei Zotivity
 
-Stand: Version 1.3.1, 30. November 2026 · [English](PRIVACY.md)
+Stand: Version 1.3.5, 3. Dezember 2026 · [English](PRIVACY.md)
 
 Zotivity läuft auf deinem Computer. Es gibt kein Konto bei Zotivity, keine Nutzungsstatistik, keine Absturzberichte
 und keine Werbung. Einstellungen, Index, Wissenskorpora, Chats, Forschungsstände und Recherchen liegen im
 Datenordner von Zotivity (Windows: `%LOCALAPPDATA%\Zotivity`). API-Schlüssel liegen verschlüsselt im
 Schlüsselspeicher des Betriebssystems (Windows: Anmeldeinformationsverwaltung).
+
+Für die Kostenschätzung hält Zotivity in `usage.sqlite3` im Datenordner je Aufruf eines Sprach- oder
+Embedding-Modells nur Zahlen fest: Zeit, Anbieter, Modell, Art der Aufgabe, Denktiefe, Anzahl Token und geschätzte
+Kosten – keine Fragen, Texte oder Antworten. Die Datei verlässt den Computer nicht.
 
 ## Verbindungen, die du selbst wählst
 
@@ -39,7 +43,7 @@ jeweiligen Dienst gelten dessen Bedingungen und Datenschutzerklärung.
   einem synchronisierten Ordner (z. B. switchdrive oder OneDrive), lädt dessen Programm die Sicherung in seine
   Cloud. API-Schlüssel sind nie in der Sicherung.
 
-## Verbindung, die Zotivity von sich aus aufbaut: die Update-Prüfung
+## Verbindungen, die Zotivity von sich aus aufbaut: Update-Prüfung und Modell-Infos
 
 Beim Start fragt Zotivity bei GitHub nach, ob es eine neue Version gibt. Dazu lädt es die kleine Datei
 `zotivity-update.json` des neuesten Releases von `github.com/avibecoder42/Zotivity`. Übertragen wird dabei nur, was
@@ -53,6 +57,12 @@ Es gilt die Datenschutzerklärung von GitHub.
 - später in Zotivity: Einstellungen → Programm & Daten → «Beim Start nach Updates suchen».
 
 Ohne die automatische Prüfung kannst du dort jederzeit selbst «Nach Updates suchen».
+
+**Modell-Infos:** Höchstens einmal am Tag lädt Zotivity beim Start die Datei `model-info.json` mit Preisen,
+Ausgabegrenzen und Modell-Empfehlungen aus dem Zotivity-Repository (`raw.githubusercontent.com/avibecoder42/Zotivity`).
+Übertragen wird auch hier nur deine IP-Adresse und die Kennung «Zotivity/Version». Abschalten unter Einstellungen →
+Sprachmodelle → «Beim Start nach neuen Modell-Infos fragen»; Zotivity nutzt dann die mit der Version gelieferten
+Angaben, und «Jetzt abrufen» holt sie bei Bedarf von Hand.
 
 ## Fragen
 

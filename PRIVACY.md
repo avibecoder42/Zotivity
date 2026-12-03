@@ -1,11 +1,15 @@
 # Privacy in Zotivity
 
-As of version 1.3.1, 30 November 2026 · [Deutsch](PRIVACY.de.md)
+As of version 1.3.5, 3 December 2026 · [Deutsch](PRIVACY.de.md)
 
 Zotivity runs on your computer. There is no Zotivity account, no usage statistics, no crash reports and no
 advertising. Settings, index, knowledge corpora, chats, literature reviews and searches are kept in Zotivity's data
 folder (Windows: `%LOCALAPPDATA%\Zotivity`). API keys are stored encrypted in the operating system's credential
 store (Windows: Credential Manager).
+
+For the cost estimate, Zotivity keeps only numbers per call of a language or embedding model in `usage.sqlite3` in
+the data folder: time, provider, model, kind of task, effort, number of tokens and estimated costs – no questions,
+texts or answers. The file does not leave your computer.
 
 ## Connections you choose
 
@@ -38,7 +42,7 @@ each service apply to the data you send there.
   folder (e.g. switchdrive or OneDrive), that program uploads the backup to its cloud. API keys are never in the
   backup.
 
-## The connection Zotivity makes on its own: the update check
+## Connections Zotivity makes on its own: update check and model info
 
 At start-up Zotivity asks GitHub whether a new version is available. It downloads the small file
 `zotivity-update.json` of the latest release from `github.com/avibecoder42/Zotivity`. Only what every web request
@@ -52,6 +56,12 @@ privacy statement applies.
 - later in Zotivity: Settings → Program & data → "Check for updates at start-up".
 
 Without the automatic check you can still use "Check for updates" there at any time.
+
+**Model info:** At most once a day, Zotivity downloads the file `model-info.json` with prices, output limits and model
+recommendations from the Zotivity repository (`raw.githubusercontent.com/avibecoder42/Zotivity`) at start-up. Here,
+too, only your IP address and the identifier "Zotivity/version" are transmitted. To turn it off: Settings → Language
+models → "Check for new model info at startup"; Zotivity then uses the information shipped with the version, and
+"Fetch now" gets it by hand when needed.
 
 ## Questions
 

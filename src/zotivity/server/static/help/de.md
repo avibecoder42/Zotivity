@@ -76,7 +76,17 @@ Es gibt zwei Rollen:
 - Das **Hauptmodell** schreibt Antworten, Gliederung und Text des Forschungsstands – hier lohnt sich ein starkes Modell.
 - Das **Hilfsmodell** formuliert Suchanfragen und trifft die Vorauswahl der Texte – es darf günstig und schnell sein.
 
-**Denktiefe** bestimmt, wie gründlich das Modell vor der Antwort „nachdenkt“. Höher ist besser bei schwierigen Fragen, aber langsamer und teurer. Lehnt ein OpenAI-kompatibler Server einen Wert ab (der Hochschulserver z. B. „mittel“), nimmt Zotivity den nächsten erlaubten – zuerst höher, sonst tiefer –, merkt sich das je Server und Modell und zeigt es unter dem Feld an; abgelehnte Werte bietet die Auswahl nicht mehr an. **Verbindung testen** schickt eine kurze Probeanfrage. Optional lassen sich Preise je Modell eintragen; der Forschungsstand schätzt damit die Kosten.
+**Denktiefe** bestimmt, wie gründlich das Modell vor der Antwort „nachdenkt“. Höher ist besser bei schwierigen Fragen, aber langsamer und teurer. Lehnt ein OpenAI-kompatibler Server einen Wert ab (der Hochschulserver z. B. „mittel“), nimmt Zotivity den nächsten erlaubten – zuerst höher, sonst tiefer –, merkt sich das je Server und Modell und zeigt es unter dem Feld an; abgelehnte Werte bietet die Auswahl nicht mehr an. **Verbindung testen** schickt eine kurze Probeanfrage.
+
+### Empfehlungen, Kosten und Output-Limit
+
+Bei jedem Anbieter zeigt Zotivity ein **empfohlenes** Haupt- und Hilfsmodell mit Denktiefe und einer kurzen Begründung; **Empfehlung übernehmen** stellt beides ein. Die Empfehlungen stützen sich auf Benchmarks (z. B. FACTS Grounding für belegtreues Schreiben), die Preise der Anbieter und Erfahrungen mit Zotivity und werden von Hand geprüft. Wird ein Modell abgeschaltet, warnt Zotivity mit dem Datum und bietet den Nachfolger an.
+
+**Preise:** Zotivity kennt die Preise der gängigen Modelle (USD je 1 Mio. Token, auch für gelesenen Cache) aus den **Modell-Infos** – einer Datei im Zotivity-Repository auf GitHub, die wöchentlich aus der öffentlichen Preisliste von LiteLLM nachgeführt wird. Beim Start holt Zotivity sie höchstens einmal am Tag; abschalten oder von Hand abrufen unter Einstellungen → Sprachmodelle → **Preise, Grenzen und Empfehlungen**. Eigene Preise beim Modell gehen vor, etwa für einen Hochschulserver oder in CHF.
+
+**Kosten (Schätzung):** Die Kachel unter Einstellungen → Sprachmodelle zeigt die geschätzten Kosten für diese Sitzung, diese Woche, diesen Monat und gesamt, dazu je Modell Aufrufe und Token (beim Output, soweit der Anbieter es meldet, den Anteil fürs Denken). Die Statusleiste zeigt die Kosten der Sitzung; ein Klick führt zur Kachel. **Ab heute neu zählen** lässt „Gesamt“ neu beginnen, gelöscht wird nichts. Gerechnet wird mit dem Preis zum Zeitpunkt des Aufrufs; war damals keiner bekannt, mit dem heutigen (markiert mit *). Alle Kosten sind Schätzungen – massgebend ist die Abrechnung beim Anbieter. Gespeichert werden nur Zahlen, keine Texte.
+
+**Max. Output-Token** (Einstellungen → Experten → Sprachmodell) steht auf **Automatisch**. Das Denken des Modells zählt bei allen Anbietern zum Output-Limit: Ist es zu klein, denkt das Modell das Limit auf, und Abschnitte bleiben leer. „Automatisch“ nimmt das Maximum des Modells (höchstens 64 000 Token, unbekannt 16 000), lernt aus den letzten Aufrufen, wie viel es beim Forschungsstand denkt, und verkleinert, wenn ein Server weniger erlaubt. Ein hohes Limit kostet nichts extra – abgerechnet wird nur, was das Modell tatsächlich denkt und schreibt. Eine feste Zahl gilt als harte Obergrenze. Fehlt ein Abschnitt, weil das Denken das Limit aufgebraucht hat, sagt die Prüfung das und nennt, was hilft.
 
 ### Embedding-Modell
 
@@ -458,7 +468,7 @@ Das **Screening** zeigt die Treffer als **Karten** (ein Treffer mit ganzem Abstr
 
 ### KI-Vorschläge
 
-KI-Vorschläge sind freiwillig: im Screening (passend mit Ordner-Vorschlag, nicht passend, Grenzfall – je mit Kriterium und einem Satz Begründung), für Datenbanken aus der Fragestellung, für Konzeptblöcke, für Unterordner (aus der Fragestellung, den Titeln im Pool und aufgenommener Arbeiten) und für den Bericht. Die Recherche nutzt das Modell der **Vorauswahl im Forschungsstand** (Einstellungen → Experten → Forschungsstand: Hilfs- oder Hauptmodell) mit dessen Denktiefe. Gesendet werden nur Titel, Zeitschrift, Jahr und Abstract der Treffer sowie der Projekttext, nichts aus Zotero und keine Volltexte. Vor jedem Lauf zeigt die App die geschätzten Token und – mit eingetragenen Preisen – die Kosten; der Lauf lässt sich anhalten. Der Schalter **KI-Vorschläge** blendet die Vorschläge aus (blind sichten). Ein Vorschlag ersetzt nie den Entscheid; beide stehen im Protokoll.
+KI-Vorschläge sind freiwillig: im Screening (passend mit Ordner-Vorschlag, nicht passend, Grenzfall – je mit Kriterium und einem Satz Begründung), für Datenbanken aus der Fragestellung, für Konzeptblöcke, für Unterordner (aus der Fragestellung, den Titeln im Pool und aufgenommener Arbeiten) und für den Bericht. Die Recherche nutzt das Modell der **Vorauswahl im Forschungsstand** (Einstellungen → Experten → Forschungsstand: Hilfs- oder Hauptmodell) mit dessen Denktiefe. Gesendet werden nur Titel, Zeitschrift, Jahr und Abstract der Treffer sowie der Projekttext, nichts aus Zotero und keine Volltexte. Vor jedem Lauf zeigt die App die geschätzten Token und – wenn ein Preis bekannt ist – die Kosten; der Lauf lässt sich anhalten. Der Schalter **KI-Vorschläge** blendet die Vorschläge aus (blind sichten). Ein Vorschlag ersetzt nie den Entscheid; beide stehen im Protokoll.
 
 Damit kein Vorschlag beim falschen Treffer landet, nummeriert Zotivity die Treffer je Stapel und lässt das Modell zur Nummer die ersten Wörter des Titels wiederholen. Passt der Titel nicht zur Nummer, wird die Antwort verworfen; Treffer ohne gültige Antwort fragt Zotivity einmal nach, die übrigen meldet es nach dem Lauf (**Nochmals beurteilen …**). Vorschläge aus früheren Läufen, in denen Antworten fehlten, können vertauscht sein: Die Leiste zeigt sie als **unsicher zugeordnet**; ein Klick darauf lässt sie neu beurteilen.
 
@@ -498,7 +508,7 @@ Das Hilfsmodell schlägt eine Auswahl vor (vorgeschlagen, vielleicht, ausgeschlo
 
 ### 3. Auswerten
 
-Jeder Text wird einzeln gelesen – bis zu einer einstellbaren Länge ganz, sonst die zur Frage passenden Teile – und in einem **Auswertungsblatt** festgehalten: Fragestellung, Methode, Stichprobe, Befunde, Grenzen und wörtliche Kernzitate mit Seite. Die Seite eines Kernzitats überlässt Zotivity nicht dem Sprachmodell: Es sucht das Zitat im Text und setzt die gedruckte Seitenzahl (oder „o. S.“). Vorher zeigt Zotivity die gezählten Input-Token, die geschätzten Output- und Denk-Token und – wenn Preise eingetragen sind – die geschätzten Kosten. Blätter werden wiederverwendet; auf Wunsch speichert Zotivity sie auch als Notiz am Zotero-Eintrag.
+Jeder Text wird einzeln gelesen – bis zu einer einstellbaren Länge ganz, sonst die zur Frage passenden Teile – und in einem **Auswertungsblatt** festgehalten: Fragestellung, Methode, Stichprobe, Befunde, Grenzen und wörtliche Kernzitate mit Seite. Die Seite eines Kernzitats überlässt Zotivity nicht dem Sprachmodell: Es sucht das Zitat im Text und setzt die gedruckte Seitenzahl (oder „o. S.“). Vorher zeigt Zotivity die gezählten Input-Token, die geschätzten Output- und Denk-Token und – wenn ein Preis bekannt ist – die geschätzten Kosten. Blätter werden wiederverwendet; auf Wunsch speichert Zotivity sie auch als Notiz am Zotero-Eintrag.
 
 Ein Klick auf einen Text mit Häkchen zeigt sein Auswertungsblatt: Kurzbeschreibung, Felder, zentrale Befunde, Kernzitate und Stichworte, dazu Modell, Datum und Grundlage (ganzer Text oder Auszüge). Ein Klick auf die Seite eines Kernzitats öffnet die PDF in Zotero an dieser Stelle. **Blatt neu erstellen** liest nur diesen Text noch einmal und ersetzt das Blatt (und die Notiz in Zotero); ein bereits geschriebener Text bleibt unverändert.
 
@@ -600,7 +610,7 @@ Unter **Code** steht der Stil als XML. Änderungen erscheinen sofort in der Vors
 
 ## Einstellungen
 
-- **Sprachmodelle** – Anbieter, API-Schlüssel, Haupt- und Hilfsmodell, Denktiefe, Preise.
+- **Sprachmodelle** – Anbieter, API-Schlüssel, Haupt- und Hilfsmodell mit Empfehlungen, Denktiefe, Preise, Kosten (Schätzung) und Modell-Infos.
 - **Embedding** – Anbieter (eingebaut, Ollama, Cloud), Modellkatalog mit Download und Kurztest, Namenssuche auf Hugging Face, gespeicherte Indizes, Modellvergleich; Laufzeit (CPU-Threads, gleichzeitige Abschnitte, Entladen nach Leerlauf, zentraler Modellkatalog).
 - **Index** – automatisch im Hintergrund und in Etappen, Schutz für grosse Bibliotheken (eigener Prozess, Zeitlimit, wach halten, Warten bei Ausfall des Embedding-Dienstes), Dubletten (Rückfrage, bevorzugte Bibliothek), Sicherung des Index.
 - **Zotero und Export** – Verbindung, Schreibzugriff, Notizen für Auswertungsblätter, Ziel der Beleg-Links in Exporten des Forschungsstands (PDF-Seite oder Zotero-Eintrag), Zitierstil für Exporte (aus den in Zotero installierten Stilen, mit Musterbeleg), Kennzeichnung ohne Seitenzahl, Zotero-Plugin.

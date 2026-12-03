@@ -76,7 +76,17 @@ There are two roles:
 - The **main model** writes answers, outlines and the text of the literature review – a strong model pays off here.
 - The **helper model** phrases search queries and pre-selects texts – it may be cheap and fast.
 
-**Reasoning depth** determines how thoroughly the model "thinks" before answering. Higher is better for difficult questions but slower and more expensive. **Test connection** sends a short test request. Optionally, prices per model can be entered; the literature review uses them to estimate costs.
+**Reasoning depth** determines how thoroughly the model "thinks" before answering. Higher is better for difficult questions but slower and more expensive. **Test connection** sends a short test request.
+
+### Recommendations, costs and output limit
+
+For each provider, Zotivity shows a **recommended** main and helper model with reasoning depth and a short reason; **Use recommendation** sets both. The recommendations are based on benchmarks (e.g. FACTS Grounding for faithful, source-based writing), the providers' prices and experience with Zotivity, and are checked by hand. If a model is being shut down, Zotivity warns with the date and offers the successor.
+
+**Prices:** Zotivity knows the prices of common models (USD per 1M tokens, also for cache reads) from the **model info** – a file in the Zotivity repository on GitHub that is updated weekly from the public LiteLLM price list. At start-up Zotivity fetches it at most once a day; switch this off or fetch by hand under Settings → Language models → **Prices, limits and recommendations**. Your own prices at the model take precedence, e.g. for a university server or in CHF.
+
+**Costs (estimate):** The card under Settings → Language models shows the estimated costs for this session, this week, this month and in total, plus calls and tokens per model (for output, where the provider reports it, the share used for thinking). The status bar shows the costs of the session; a click leads to the card. **Start counting again today** restarts "Total"; nothing is deleted. Costs use the price at the time of the call; if none was known then, today's price (marked with *). All costs are estimates – the provider's bill is what counts. Only numbers are stored, no texts.
+
+**Max. output tokens** (Settings → Expert → Language model) is set to **Automatic**. With all providers, the model's thinking counts towards the output limit: if it is too small, the model uses up the limit thinking and sections stay empty. "Automatic" uses the model's maximum (at most 64,000 tokens, unknown 16,000), learns from recent calls how much it thinks for literature reviews, and lowers the value if a server allows less. A high limit costs nothing extra – you only pay for what the model actually thinks and writes. A fixed number is a hard cap. If a section is missing because thinking used up the limit, the check says so and names what helps.
 
 ### Embedding model
 
@@ -457,7 +467,7 @@ The **pool** holds all records without duplicates (DOI, PMID, OpenAlex ID, acces
 
 ### AI suggestions
 
-AI suggestions are optional: in screening (relevant with a folder suggestion, not relevant, borderline case – each with the criterion and a one-sentence reason), for databases from the research question, for concept blocks, for subfolders (from the research question, the titles in the pool and those of included works) and for the report. Database search uses the model of the **pre-selection in literature reviews** (Settings → Expert → Literature review: helper or main model) with its reasoning depth. Only title, journal, year and abstract of the records plus the project text are sent – nothing from Zotero and no full texts. Before each run the app shows the estimated tokens and – with prices entered – the costs; a run can be stopped. The **AI suggestions** switch hides the suggestions (blind screening). A suggestion never replaces the decision; both are logged.
+AI suggestions are optional: in screening (relevant with a folder suggestion, not relevant, borderline case – each with the criterion and a one-sentence reason), for databases from the research question, for concept blocks, for subfolders (from the research question, the titles in the pool and those of included works) and for the report. Database search uses the model of the **pre-selection in literature reviews** (Settings → Expert → Literature review: helper or main model) with its reasoning depth. Only title, journal, year and abstract of the records plus the project text are sent – nothing from Zotero and no full texts. Before each run the app shows the estimated tokens and – if a price is known – the costs; a run can be stopped. The **AI suggestions** switch hides the suggestions (blind screening). A suggestion never replaces the decision; both are logged.
 
 So that no suggestion ends up on the wrong record, Zotivity numbers the records in each batch and has the model repeat the first words of the title with each number. If the title does not fit the number, the answer is discarded; Zotivity asks once more for records without a valid answer and reports the rest after the run (**Assess again …**). Suggestions from earlier runs in which answers were missing may be mixed up: the bar shows them as **uncertain matches**; a click has them assessed again.
 
@@ -497,7 +507,7 @@ The helper model proposes a selection (suggested, maybe, excluded, each with a r
 
 ### 3. Evaluate
 
-Each text is read individually – in full up to an adjustable length, otherwise the parts relevant to the question – and recorded in an **evaluation sheet**: research question, method, sample, findings, limitations and verbatim key quotations with page. Zotivity does not leave the page of a key quotation to the language model: it looks the quotation up in the text and sets the printed page number (or "o. S."). Beforehand, Zotivity shows the counted input tokens, the estimated output and reasoning tokens and – if prices are entered – the estimated costs. Sheets are reused; if you like, Zotivity also saves them as a note on the Zotero item.
+Each text is read individually – in full up to an adjustable length, otherwise the parts relevant to the question – and recorded in an **evaluation sheet**: research question, method, sample, findings, limitations and verbatim key quotations with page. Zotivity does not leave the page of a key quotation to the language model: it looks the quotation up in the text and sets the printed page number (or "o. S."). Beforehand, Zotivity shows the counted input tokens, the estimated output and reasoning tokens and – if a price is known – the estimated costs. Sheets are reused; if you like, Zotivity also saves them as a note on the Zotero item.
 
 Clicking a ticked text shows its evaluation sheet: short description, fields, key findings, key quotations and keywords, plus model, date and basis (full text or excerpts). Clicking the page of a key quotation opens the PDF in Zotero at that point. **Recreate sheet** reads only this text again and replaces the sheet (and the note in Zotero); text that has already been written stays unchanged.
 
@@ -599,7 +609,7 @@ Many styles use macros in several places. If the selected part is inside such a 
 
 ## Settings
 
-- **Language models** – provider, API key, main and helper model, reasoning depth, prices.
+- **Language models** – provider, API key, main and helper model with recommendations, reasoning depth, prices, costs (estimate) and model info.
 - **Embedding** – provider (built-in, Ollama, cloud), model catalog with download and short test, name search on Hugging Face, stored indexes, model comparison; runtime (CPU threads, concurrent passages, unloading when idle, central model catalog).
 - **Index** – automatic in the background and in stages, protection for large libraries (separate process, time limit, keep awake, waiting when the embedding service is unavailable), duplicates (question, preferred library), index backup.
 - **Zotero and export** – connection, write access, notes for evaluation sheets, target of citation links in literature review exports (PDF page or Zotero item), citation style for exports (from the styles installed in Zotero, with a sample citation), marker for missing page numbers, Zotero plugin.

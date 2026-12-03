@@ -2,6 +2,41 @@
 
 All notable changes, newest first.
 
+## 1.3.5 – 2026-12-03
+
+### Added
+- **Costs (estimate) at a glance.** The status bar shows the estimated costs of the session ("Session ≈ 0.42 USD",
+  per model in the tooltip). Settings → Language models has a new card with this session, this week, this month and
+  the total since a start date, and per model the calls, input and output tokens (with the share used for thinking
+  where the provider reports it) and costs. "Start counting again today" restarts the total; nothing is deleted.
+  Costs use the price at the time of the call. Only numbers are stored, in `usage.sqlite3` in the data folder.
+- **Prices without typing them in.** Zotivity knows the prices of common models – including cache reads, higher
+  tiers for long inputs and dates from which a price applies – from a model-info file in the Zotivity repository. It
+  is fetched at most once a day at start-up (switch and "Fetch now" under Settings → Language models → Prices, limits
+  and recommendations). A weekly GitHub Action updates the file from the public LiteLLM price list; unusual changes
+  (a price more than three times higher or lower, many models gone, a much smaller file) wait for review instead.
+  Your own prices still take precedence and can now include a cache price. All costs are labelled as estimates.
+- **Model recommendations.** Each provider shows a recommended main and helper model with reasoning depth and a
+  short reason; "Use recommendation" sets both, and a new key or a provider switch starts with the recommendation.
+  Models that are being shut down are flagged with the date and offer their successor.
+
+### Changed
+- **"Max. output tokens" is "Automatic".** With all providers, thinking counts towards the output limit; with
+  Gemini 4 Hydrogen at reasoning depth "high", the former 16,000 tokens were sometimes used up entirely for thinking,
+  and literature-review sections stayed empty. Automatic uses the model's maximum (at most 64,000; 16,000 if unknown –
+  Zotivity also reads the limits from the model lists of Claude and Gemini), learns from recent calls how much the
+  model thinks when writing literature reviews, and lowers the value when a server rejects it. A saved 16,000 (the
+  former default) becomes Automatic; another number you entered stays as a hard cap.
+- A cut-off answer is only retried when there is more room: a section cut off at the limit is no longer requested a
+  second time with the same limit.
+
+### Fixed
+- Cost estimates for **Claude Sonnet 5.5** used an outdated cache-read price (0.20 instead of 0.10 USD per million
+  tokens).
+- Literature review: sections that are missing because thinking used up the output limit are explained in the check,
+  with what helps, and the message after writing says how many sections are missing. Ask: an answer that stays empty
+  for the same reason says so instead of "cut off".
+
 ## 1.3.4 – 2026-12-02
 
 ### Added

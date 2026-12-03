@@ -324,7 +324,7 @@ Zotero. Jede Recherche gehört zu einem Zotivity-Projekt (die Projektseite zeigt
 - **KI-Vorschläge sind freiwillig** (Screening, Datenbanken, Konzeptblöcke, Unterordner) und nutzen das Modell der
   Vorauswahl im Forschungsstand (*Einstellungen → Experten → Forschungsstand*: Hilfs- oder Hauptmodell). Gesendet
   werden nur Titel, Zeitschrift, Jahr und Abstract sowie der Projekttext; vor jedem Lauf zeigt die App die geschätzten
-  Token und – mit eingetragenen Preisen – die Kosten. Entschieden wird von Hand; Vorschlag und Entscheid stehen beide
+  Token und – wenn ein Preis bekannt ist – die Kosten. Entschieden wird von Hand; Vorschlag und Entscheid stehen beide
   im Protokoll.
 - **Datenbanken nur auf legalem Weg:** offizielle Schnittstellen, von der Hochschule freigeschaltete Zugänge oder
   RIS-Export von Hand – keine Browser-Automatisierung.
@@ -348,7 +348,7 @@ arbeitet in fünf Schritten:
    als Zotero-Sammlung.
 3. **Einzeln auswerten:** Für jeden Text entsteht ein Auswertungsblatt (Fragestellung, Theorie, Methode, Stichprobe,
    Land, Befunde, Grenzen, Kernzitate mit Seitenzahl) – gespeichert im Index und als Notiz am Zotero-Eintrag. Vor dem
-   Start stehen Input-, Output- und Denk-Token und – mit eingetragenen Preisen – die geschätzten Kosten.
+   Start stehen Input-, Output- und Denk-Token und – wenn ein Preis bekannt ist – die geschätzten Kosten.
 4. **Synthese:** Gliederung (bearbeitbar), dann abschnittsweises Schreiben mit Belegen `[@SCHLÜSSEL, S. x]`.
 5. **Kontrolle:** Jeder Beleg wird gegen die ausgewählten Texte geprüft, wörtliche Zitate gegen den Originaltext;
    abgebrochene Abschnitte werden erkannt und lassen sich neu schreiben. Ausgabe als Markdown, Word, LaTeX oder Notiz in
@@ -370,10 +370,14 @@ endgültige Text bleiben deine Arbeit (siehe [die Gefahr des Deskilling](#werkze
   Ollama als LLM bleibt alles lokal. Hugging Face wird nur für Downloads per Knopf und die Namenssuche angefragt.
   Die Recherche sendet Suchstrings an die gewählten Datenbanken und für KI-Vorschläge Titel und Abstracts der Treffer
   sowie den Projekttext an das Sprachmodell.
-- **Die Update-Prüfung** ist die einzige Verbindung, die Zotivity von sich aus aufbaut: Beim Start holt es die kleine
-  Datei `zotivity-update.json` des neuesten Releases von GitHub. Abschalten bei der Installation (Kontrollkästchen
-  «Beim Start nach Updates suchen») oder unter Einstellungen → Programm & Daten. Einzelheiten:
+- **Die Update-Prüfung und die Modell-Infos** sind die einzigen Verbindungen, die Zotivity von sich aus aufbaut:
+  Beim Start holt es die kleine Datei `zotivity-update.json` des neuesten Releases von GitHub und höchstens einmal am
+  Tag `model-info.json` (Preise, Ausgabegrenzen, Modell-Empfehlungen) aus diesem Repository. Die Update-Prüfung lässt
+  sich bei der Installation (Kontrollkästchen «Beim Start nach Updates suchen») oder unter Einstellungen → Programm &
+  Daten abschalten, die Modell-Infos unter Einstellungen → Sprachmodelle. Einzelheiten:
   [Datenschutzerklärung](PRIVACY.de.md).
+- **Kosten (Schätzung)** rechnet Zotivity auf dem Computer aus den Token, die die Anbieter melden; `usage.sqlite3` im
+  Datenordner hält je Aufruf nur Zahlen fest (Zeit, Modell, Token, geschätzte Kosten), keine Texte.
 - **Sicherungen** bleiben auf dem Computer, ausser du wählst unter Einstellungen → Index einen Ordner (z. B.
   switchdrive): Dann kommen Index, Recherchen, Einstellungen und eigene Zitierstile dorthin, API-Schlüssel nie.
 - **Abbildungen** (optional): Bildunterschrift, Text der Seite und – für Modelle, die Bilder verstehen – ein Bild
