@@ -544,10 +544,10 @@ def estimate(model: str, input_tokens: int, output_tokens: int) -> dict:
 
 
 # ------------------------------------------------------------------------------------------- Kosten (Richtwert)
-# USD je 1 Mio. Token (Anthropic-Preisliste, Stand Oktober 2026); unbekanntes Modell → keine Kostenangabe
+# USD je 1 Mio. Token (Anthropic-Preisliste, Stand November 2026); unbekanntes Modell → keine Kostenangabe
 # Richtwert je Treffer: Titel, Angaben und Abstract (~380 Token) hinein, ein Eintrag mit Begründung (~90) hinaus
 PER_RECORD = {"input_tokens": 380, "output_tokens": OUT_PER_RECORD}
-PRICES = {"claude-opus-5-5": (4.0, 20.0, 0.2), "claude-sonnet-5-5": (2.0, 10.0, 0.2), "claude-haiku-5-5": (0.1, 0.5, 0.01),
+PRICES = {"claude-opus-5-5": (4.0, 20.0, 0.2), "claude-sonnet-5-5": (2.0, 10.0, 0.1), "claude-haiku-5-5": (0.1, 0.5, 0.01),
           "mistral-large-4": (0.7, 2.1, 0.07), "mistral-small-2603": (0.15, 0.6, 0.015)}
 
 
