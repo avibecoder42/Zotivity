@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterator
+from dataclasses import replace
 
 import openai
 
 from zotivity.llm import efforts
-from zotivity.llm.base import ChatMessage, ChatModel, GenParams, LLMError, StreamEvent, Usage
+from zotivity.llm.base import ChatMessage, ChatModel, GenParams, LLMError, StreamEvent, Usage, lower_limit_from_error
 
 _LABELS = {"openai": "OpenAI", "deepseek": "DeepSeek", "mistral": "Mistral", "ollama": "Ollama", "openai_compatible": "Server"}
 # Diese Anbieter halten eine Antwort nach JSON-Schema ein; die übrigen bekommen nur den JSON-Modus
@@ -107,6 +108,7 @@ class OpenAIChat(ChatModel):
         return kw
 
     def _stream(self, system: str, messages: list[ChatMessage], params: GenParams) -> Iterator[StreamEvent]:
+        lowered = False
         for attempt in range(6):
             kw = self._kwargs(system, messages, params)
             try:
@@ -126,6 +128,13 @@ class OpenAIChat(ChatModel):
                             continue
                         self._dropped.add(param)
                         dropped = True
+                # Ausgabe zu gross (z. B. Eingabe plus Limit über der Kontextlänge eines selbst betriebenen Servers):
+                # einmal mit dem erlaubten Wert – nicht nur den Parameternamen tauschen
+                if not dropped and not lowered and "supported" not in msg:
+                    smaller = lower_limit_from_error(msg, params.max_tokens)
+                    if smaller:
+                        params = replace(params, max_tokens=smaller)
+                        lowered = dropped = True
                 if not dropped and self._token_key in msg:
                     self._token_key = "max_tokens" if self._token_key == "max_completion_tokens" else "max_completion_tokens"
                     dropped = True
@@ -145,6 +154,9 @@ class OpenAIChat(ChatModel):
                     usage.output_tokens = chunk.usage.completion_tokens or 0
                     details = getattr(chunk.usage, "prompt_tokens_details", None)
                     usage.cache_read_tokens = (getattr(details, "cached_tokens", 0) or 0) if details else 0
+                    out_details = getattr(chunk.usage, "completion_tokens_details", None)
+                    reasoning = getattr(out_details, "reasoning_tokens", None) if out_details else None
+                    usage.thinking_tokens = int(reasoning) if isinstance(reasoning, int) else None
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]

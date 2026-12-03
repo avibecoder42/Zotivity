@@ -534,4 +534,22 @@ MESSAGES: dict[str, str] = {
     "Für das direkte Installieren braucht es das Zotivity-Plugin ab Version 1.1.0.":
         "Installing directly requires the Zotivity plugin version 1.1.0 or later.",
     "Zotero konnte den Stil nicht installieren: {detail}": "Zotero could not install the style: {detail}",
+    # -- Output-Limit, Denken, Kosten (1.3.5) ----------------------------------------------------------
+    "Das Sprachmodell hat das ganze Ausgabelimit zum Denken gebraucht und kaum Antwort geschrieben. Unter Einstellungen › Experten «Max. Output-Token» auf «Automatisch» stellen oder erhöhen, oder die Denktiefe senken.":
+        "The language model used the whole output limit for thinking and wrote hardly any answer. Under Settings › Expert, set “Max. output tokens” to “Automatic” or raise it, or lower the reasoning depth.",
+    "{v}: Antwort abgeschnitten – kleinere Stapel versuchen.": "{v}: answer cut off – try smaller batches.",
+    "{v}: Das Sprachmodell hat das ganze Ausgabelimit zum Denken gebraucht – unter Experten «Max. Output-Token» auf «Automatisch» stellen oder erhöhen, die Denktiefe senken oder kleinere Stapel versuchen.":
+        "{v}: the language model used the whole output limit for thinking – under Expert, set “Max. output tokens” to “Automatic” or raise it, lower the reasoning depth or try smaller batches.",
 }
+
+# Meldung nach dem Schreiben des Forschungsstands (rag/review.py, _finish_writing): unvollständige und fehlende
+# Abschnitte sowie der Hinweis zum Denken kommen je nach Lage dazu – alle Kombinationen
+_WRITTEN = ("{w} Wörter geschrieben; {u} unbekannte Belege, {q} ungeprüfte Zitate",
+            "{w} words written; {u} unknown citations, {q} unverified quotations")
+_THINKING = (" (das Denken hat das Ausgabelimit aufgebraucht: «Max. Output-Token» auf «Automatisch» stellen oder erhöhen, "
+             "oder die Denktiefe senken)",
+             " (thinking used up the output limit: set “Max. output tokens” to “Automatic” or raise it, or lower the reasoning depth)")
+for _inc in (("", ""), ("; {i} unvollständige Abschnitte", "; {i} incomplete sections")):
+    for _miss in (("; {n} Abschnitt fehlt", "; {n} section missing"), ("; {n} Abschnitte fehlen", "; {n} sections missing")):
+        for _hint in (("", ""), _THINKING):
+            MESSAGES[_WRITTEN[0] + _inc[0] + _miss[0] + _hint[0]] = _WRITTEN[1] + _inc[1] + _miss[1] + _hint[1]

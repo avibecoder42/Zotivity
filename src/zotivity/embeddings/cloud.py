@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from zotivity import usage_log
 from zotivity.embeddings.base import Embedder, EmbeddingError
 from zotivity.keystore import get_store
+
+
+def _record(provider: str, model: str, batch: list[str], tokens: int | None) -> None:
+    """Embedding-Aufruf ins Protokoll der Kosten; meldet der Anbieter keine Token, Zeichen ÷ 4 als Schätzung."""
+    usage_log.record(provider, model, kind="embedding", task="Einbettung",
+                     input_tokens=tokens if tokens is not None else sum(len(t) for t in batch) // 4,
+                     estimated=tokens is None)
 
 
 class OpenAIEmbedder(Embedder):
@@ -47,6 +55,8 @@ class OpenAIEmbedder(Embedder):
             except self._openai.APIError as e:
                 raise EmbeddingError(f"Embedding-Fehler: {e}") from e
             out.extend(d.embedding for d in sorted(resp.data, key=lambda d: d.index))
+            used = getattr(getattr(resp, "usage", None), "prompt_tokens", None)
+            _record(self.provider, self.model, batch, used if isinstance(used, int) else None)
         return np.asarray(out, dtype=np.float32)
 
     def list_models(self) -> list[str]:
@@ -97,6 +107,7 @@ class GeminiEmbedder(Embedder):
                                                     "timed out", "connection", "resource_exhausted"))
                 raise EmbeddingError(f"Gemini-Embedding-Fehler: {e}", transient=transient) from e
             out.extend(e.values for e in resp.embeddings)
+            _record("gemini", self.model, batch, None)
         return np.asarray(out, dtype=np.float32)
 
     def list_models(self) -> list[str]:

@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
+from zotivity import model_info
 from zotivity.engine import Engine
 from zotivity.catalog import PROVIDERS
 from zotivity.index.store import SearchFilter
@@ -28,6 +29,11 @@ CARDS_BUDGET = 30000  # Karten: rund 100 Texte à 300 Tokens
 PASSAGES_MIN = 1500  # Überblick: so viele Tokens Textstellen mindestens neben den Karten (sonst ein Drittel)
 STAGES_NOT_POSSIBLE = "Lesen in Etappen ist hier nicht möglich; die Antwort stützt sich auf Textstellen."
 NO_NOTES = "In keiner Etappe stand etwas zur Frage. Versuche es mit anderen Worten oder mit Textstellen."
+# Am Ausgabelimit und (fast) kein sichtbarer Text: Das Denken hat das Limit aufgebraucht (zählt bei allen Anbietern mit)
+THINKING_ONLY_CHARS = 200
+THINKING_USED_LIMIT = ("Das Sprachmodell hat das ganze Ausgabelimit zum Denken gebraucht und kaum Antwort geschrieben. "
+                       "Unter Einstellungen › Experten «Max. Output-Token» auf «Automatisch» stellen oder erhöhen, oder "
+                       "die Denktiefe senken.")
 WHOLE_NOT_POSSIBLE = "Ganze Texte sind hier nicht möglich; die Antwort stützt sich auf Textstellen."
 
 
@@ -132,7 +138,7 @@ class ChatService:
         llm_cfg = settings.llm.model_copy()
         if options.provider and options.model:
             llm_cfg.provider, llm_cfg.model = options.provider, options.model
-        meter = UsageMeter()
+        meter = UsageMeter(task="Fragen")
         store = self.engine.store
         f = self.engine.make_filter(options.filters)
         plan = make_plan(self.engine, f, options.scope, options.retrieval, llm_cfg.provider, options.search_only)
@@ -299,7 +305,8 @@ class ChatService:
         else:
             context = f"Textstellen aus der Bibliothek:\n\n{format_sources(sources)}"
         messages.append(ChatMessage("user", f"{context}\n\n---\n\nFrage: {question}"))
-        params = GenParams(max_tokens=llm_cfg.max_output_tokens, temperature=llm_cfg.temperature, effort=llm_cfg.effort)
+        params = GenParams(max_tokens=model_info.output_limit(llm_cfg, llm_cfg.provider, llm_cfg.model),
+                           temperature=llm_cfg.temperature, effort=llm_cfg.effort)
         parts: list[str] = []
         served = [llm_cfg.model]
         try:
@@ -328,7 +335,9 @@ class ChatService:
             elif ev.type == "done":
                 served[0] = ev.model or served[0]
                 cut = truncation(ev.stop_reason)  # Gemini meldet „MAX_TOKENS“ bzw. „RECITATION“
-                if cut == "length":
+                if cut == "length" and len("".join(parts).strip()) < THINKING_ONLY_CHARS:
+                    yield {"type": "warning", "text": THINKING_USED_LIMIT}
+                elif cut == "length":
                     yield {"type": "warning", "text": "Antwort wurde wegen der Längenbegrenzung abgeschnitten."}
                 elif cut == "recitation":
                     yield {"type": "warning", "text": "Die Antwort brach ab, weil sie eine längere Passage wörtlich "
@@ -364,7 +373,8 @@ class ChatService:
         yield {"type": "status", "text": f"Schreibe Antwort mit {llm_cfg.model} …"}
         messages = _history_messages(history)
         messages.append(ChatMessage("user", question))
-        params = GenParams(max_tokens=llm_cfg.max_output_tokens, temperature=llm_cfg.temperature, effort=llm_cfg.effort)
+        params = GenParams(max_tokens=model_info.output_limit(llm_cfg, llm_cfg.provider, llm_cfg.model),
+                           temperature=llm_cfg.temperature, effort=llm_cfg.effort)
         parts: list[str] = []
         served = [llm_cfg.model]
         try:

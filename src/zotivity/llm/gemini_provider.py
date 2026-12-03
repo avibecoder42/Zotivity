@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from zotivity.llm.base import ChatMessage, ChatModel, GenParams, LLMError, StreamEvent, Usage
+from zotivity import model_info
+from zotivity.llm.base import ChatMessage, ChatModel, GenParams, LLMError, StreamEvent, Usage, lower_limit_from_error
 
 _THINKING = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
 
@@ -61,6 +63,7 @@ class GeminiChat(ChatModel):
                         um = chunk.usage_metadata
                         usage.input_tokens = um.prompt_token_count or 0
                         usage.output_tokens = (um.candidates_token_count or 0) + (um.thoughts_token_count or 0)
+                        usage.thinking_tokens = um.thoughts_token_count or 0
                         usage.cache_read_tokens = um.cached_content_token_count or 0
                     if getattr(chunk, "model_version", None):
                         model = chunk.model_version
@@ -76,6 +79,10 @@ class GeminiChat(ChatModel):
                 break
             except genai_errors.ClientError as e:
                 msg = str(e).lower()
+                smaller = lower_limit_from_error(msg, params.max_tokens) if not emitted and attempt < 2 else None
+                if smaller:  # Ausgabe grösser als das Modell erlaubt: mit dem erlaubten Wert
+                    params = replace(params, max_tokens=smaller)
+                    continue
                 if not emitted and attempt < 2 and "thinking" in msg and not self._no_thinking_level:
                     self._no_thinking_level = True
                     continue
@@ -104,11 +111,16 @@ class GeminiChat(ChatModel):
 
     def list_models(self) -> list[str]:
         try:
-            out = []
+            out, limits = [], {}
             for m in self.client.models.list():
                 actions = getattr(m, "supported_actions", None) or []
                 if "generateContent" in actions:
-                    out.append(m.name.removeprefix("models/"))
+                    name = m.name.removeprefix("models/")
+                    out.append(name)
+                    limit = getattr(m, "output_token_limit", None)
+                    if isinstance(limit, int) and limit > 0:
+                        limits[name] = limit
+            model_info.remember_limits("gemini", limits)  # Grenze der Ausgabe für «Automatisch»
             return sorted(out)
         except genai_errors.APIError:
             return []

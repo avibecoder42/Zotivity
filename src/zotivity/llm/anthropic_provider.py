@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 
 import anthropic
 
-from zotivity.llm.base import ChatMessage, ChatModel, GenParams, LLMError, StreamEvent, Usage
+from zotivity import model_info
+from zotivity.llm.base import ChatMessage, ChatModel, GenParams, LLMError, StreamEvent, Usage, lower_limit_from_error
 
 # Modelle, die serverseitige Fallbacks bei Ablehnungen durch Sicherheitsklassifikatoren unterstützen
 _FALLBACK_MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
@@ -121,6 +123,10 @@ class AnthropicChat(ChatModel):
         except anthropic.RateLimitError as e:
             raise LLMError("Anthropic: Ratenlimit erreicht – bitte kurz warten.", "rate_limit") from e
         except anthropic.BadRequestError as e:
+            smaller = lower_limit_from_error(str(e.message), params.max_tokens)
+            if smaller:  # Ausgabe grösser als das Modell erlaubt (vor dem ersten Text): mit dem erlaubten Wert
+                yield from self._stream(system, messages, replace(params, max_tokens=smaller))
+                return
             kind = "context" if "too long" in str(e.message).lower() else "error"
             raise LLMError(f"Anthropic: ungültige Anfrage – {e.message}", kind) from e
         except anthropic.APIConnectionError as e:
@@ -148,6 +154,13 @@ class AnthropicChat(ChatModel):
 
     def list_models(self) -> list[str]:
         try:
-            return [m.id for m in self.client.models.list()]
+            models = list(self.client.models.list())
         except anthropic.APIError:
             return []
+        limits = {}
+        for m in models:
+            limit = getattr(m, "max_tokens", None) or getattr(m, "max_output_tokens", None)
+            if isinstance(limit, int) and limit > 0:
+                limits[m.id] = limit
+        model_info.remember_limits("anthropic", limits)  # Grenze der Ausgabe für «Automatisch»
+        return [m.id for m in models]

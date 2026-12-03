@@ -386,8 +386,10 @@ function step3(r, job) {
       e && e.missing_sheets ? stat(t('Input-Token (gezählt)'), tokenRange([e.input_tokens, e.input_tokens])) : null,
       e && e.missing_sheets ? stat(t('Output-Token (geschätzt)'), tokenRange(e.output_tokens)) : null,
       e && e.missing_sheets && e.thinking_tokens[1] ? stat(t('Denk-Token (geschätzt)'), tokenRange(e.thinking_tokens)) : null,
-      e && e.cost ? stat(t('Kosten (geschätzt)'), `${money(e.cost[0])}–${money(e.cost[1])} ${e.currency}`) : null),
-    e && e.missing_sheets && !e.cost ? h('p', { class: 'muted small' }, t('Für eine Kostenschätzung den Preis von {m} unter Einstellungen › Sprachmodelle eintragen (pro 1 Mio. Tokens).', { m: e.model })) : null,
+      e && e.cost ? stat(t('Kosten (Schätzung)'), `${money(e.cost[0])}–${money(e.cost[1])} ${e.currency}`,
+        e.price_source === 'eigene' ? t('Mit dem eigenen Preis unter Einstellungen › Sprachmodelle – massgebend ist die Abrechnung beim Anbieter.')
+          : t('Mit dem Preis aus den Modell-Infos – massgebend ist die Abrechnung beim Anbieter.')) : null),
+    e && e.missing_sheets && !e.cost ? h('p', { class: 'muted small' }, t('Für {m} ist kein Preis bekannt. Für eine Kostenschätzung den Preis unter Einstellungen › Sprachmodelle eintragen (pro 1 Mio. Tokens).', { m: e.model })) : null,
     e && e.missing_sheets ? h('p', { class: 'muted small' }, t('Output-Token: erfahrungsgemäss 800–1500 pro Blatt. Denk-Token hängen von der Denktiefe ab ({e}) und werden vom Anbieter wie Output-Token berechnet.', { e: e.effort || t('Modellstandard') })) : null,
     cfg && h('p', { class: 'muted small' }, t('Modell für die Blätter: {m} ({role}).', { m: e ? e.model : '', role: cfg.sheet_model === 'main' ? t('Hauptmodell') : t('Hilfsmodell') }), ' ',
       cfg.write_notes_to_zotero ? t('Jedes Blatt wird zusätzlich als Notiz (Schlagwort „{tag}“) am Zotero-Eintrag gespeichert – dafür braucht es den Schreibzugriff.', { tag: cfg.note_tag }) : t('Blätter werden nur in Zotivity gespeichert.')),
@@ -593,6 +595,10 @@ function checkWarnings(r, c, job) {
   const removed = c.removed_docs || [];
   const repaired = c.repaired_keys || [];
   const missing = missingSections(r);
+  // Warum Abschnitte fehlen (aus der Prüfung): „thinking“ = das Denken hat das Output-Limit aufgebraucht
+  const why = Object.fromEntries((c.missing_sections || []).map(x => [x.index, x.reasons || []]));
+  const thinking = missing.filter(x => (why[x.index] || []).includes('thinking'));
+  const fixedLimit = state.settings && state.settings.llm ? state.settings.llm.max_output_tokens : 0;
   const parts = [
     missing.length && plural(missing.length, t('Abschnitt noch nicht geschrieben'), t('Abschnitte noch nicht geschrieben')),
     incomplete.length && plural(incomplete.length, t('unvollständiger Abschnitt'), t('unvollständige Abschnitte')),
@@ -608,7 +614,12 @@ function checkWarnings(r, c, job) {
     repaired.length ? notice('info', t('Verschriebene Schlüssel korrigiert: {list}. Die Belege zeigen jetzt auf den richtigen Text.',
       { list: repaired.map(x => `${x.from} → ${docs[x.to] ? docs[x.to].citation : x.to} (${x.count}×)`).join('; ') })) : null,
     c.repaired_pages ? notice('info', t('Zweite Seiten, die mit Strichpunkt am Beleg standen, gehören jetzt zur Seitenangabe ({n}×).', { n: fmtInt(c.repaired_pages) })) : null,
-    missing.length ? notice('warning', t('Diese Abschnitte der Gliederung sind noch nicht geschrieben: {list}. Der Text ist deshalb unvollständig.', { list: missing.map(x => `„${x.heading}“`).join(', ') }),
+    missing.length ? notice('warning', h('span', null, t('Diese Abschnitte der Gliederung sind noch nicht geschrieben: {list}. Der Text ist deshalb unvollständig.', { list: missing.map(x => `„${x.heading}“`).join(', ') }),
+      thinking.length ? h('div', { class: 'small' }, fixedLimit
+        ? t('Bei {list} hat das Denken des Modells das ganze Output-Limit ({n} Tokens) aufgebraucht, bevor Text kam. Unter Einstellungen → Experten „Max. Output-Token“ auf „Automatisch“ stellen oder die Denktiefe senken, dann die fehlenden Abschnitte schreiben.',
+          { list: thinking.map(x => `„${x.heading}“`).join(', '), n: fmtInt(fixedLimit) })
+        : t('Bei {list} hat das Denken des Modells das ganze Output-Limit aufgebraucht, bevor Text kam. Mit einer tieferen Denktiefe oder einem anderen Hauptmodell neu schreiben.',
+          { list: thinking.map(x => `„${x.heading}“`).join(', ') })) : null),
       h('div', { class: 'notice-actions' }, btn(t('Fehlende Abschnitte schreiben ({n})', { n: missing.length }), { size: 'sm', kind: 'ai', icon: 'edit', disabled: !!job, why: t('Es läuft bereits ein Auftrag.'),
         onClick: () => startJob(`/api/reviews/${r.id}/write`, t('Forschungsstand geschrieben')) }))) : null,
     incompleteCard(r, job),

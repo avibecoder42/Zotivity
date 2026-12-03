@@ -133,7 +133,7 @@ def test_settings_of_older_versions_read_word(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"version": 1, "indexing": {"content_types": ["application/pdf", "text/html"]}}))
     s = SettingsStore(path).get()
-    assert s.version == 2 and s.indexing.content_types == ["application/pdf", "text/html", *OFFICE_TYPES]
+    assert s.version == 3 and s.indexing.content_types == ["application/pdf", "text/html", *OFFICE_TYPES]
     # Wer die Typen danach bewusst ändert, behält seine Wahl
     path.write_text(json.dumps({"version": 2, "indexing": {"content_types": ["application/pdf"]}}))
     assert SettingsStore(path).get().indexing.content_types == ["application/pdf"]

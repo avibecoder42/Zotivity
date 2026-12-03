@@ -1,0 +1,75 @@
+# Führt die Modell-Infos (Preise, Ausgabegrenzen, Abschaltdaten) wöchentlich aus der öffentlichen Preisliste von
+# LiteLLM nach – ohne Schlüssel, ohne Kosten. Zotivity holt die Datei src/zotivity/data/model-info.json von main.
+# Von Hand gepflegte Einträge ("source": "manual") und die Empfehlungen ändert der Lauf nicht.
+# Ungewöhnliche Änderungen (Preis mehr als dreimal so hoch oder tief, viele Modelle weg, Datei viel kleiner) kommen
+# auf den Zweig model-info-review mit einem Issue statt auf main. Hinweise zu den Empfehlungen kommen als Issue
+# «Modell-Empfehlungen prüfen» (jeder Hinweis nur einmal). Von Hand: Actions → Modell-Infos → Run workflow.
+name: Modell-Infos
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"  # montags 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: model-info
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Prüfung wie in der App
+        run: pip install "platformdirs==4.12.4"
+
+      - name: Abgleich mit LiteLLM
+        id: sync
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python packaging/model_info_sync.py --out-dir "$RUNNER_TEMP/model-info"
+
+      - name: Auf main übernehmen
+        if: steps.sync.outputs.changed == 'true' && steps.sync.outputs.anomaly != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/zotivity/data/model-info.json
+          git commit -m "Modell-Infos: Abgleich mit LiteLLM (${{ steps.sync.outputs.date }})"
+          git push origin HEAD:main
+
+      - name: Ungewöhnliche Änderung zur Prüfung
+        if: steps.sync.outputs.changed == 'true' && steps.sync.outputs.anomaly == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b model-info-review
+          git add src/zotivity/data/model-info.json
+          git commit -m "Modell-Infos: Abgleich mit LiteLLM zur Prüfung (${{ steps.sync.outputs.date }})"
+          git push --force origin model-info-review
+          gh issue create --title "Modell-Infos: ungewöhnliche Änderung prüfen (${{ steps.sync.outputs.date }})" \
+            --body-file "$RUNNER_TEMP/model-info/report.md"
+
+      - name: Hinweise zu den Empfehlungen
+        if: steps.sync.outputs.hints == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh issue list --state open --search "\"Modell-Empfehlungen prüfen\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body-file "$RUNNER_TEMP/model-info/hints.md"
+          else
+            gh issue create --title "Modell-Empfehlungen prüfen" --body-file "$RUNNER_TEMP/model-info/hints.md"
+          fi

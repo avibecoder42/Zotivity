@@ -58,6 +58,21 @@ def forget_effort_levels():
 
 
 @pytest.fixture(autouse=True)
+def isolated_model_info(monkeypatch, tmp_path):
+    """Modell-Infos und Protokoll der Aufrufe je Test: kein Abruf aus dem Netz, nichts aus früheren Tests."""
+    from zotivity import model_info, usage_log
+
+    monkeypatch.setenv("ZOTIVITY_MODEL_INFO_URL", str(tmp_path / "keine-model-info.json"))
+    monkeypatch.setattr(model_info, "_cache_file", lambda: tmp_path / "model-info-cache.json")
+    monkeypatch.setattr(model_info, "_limits_file", lambda: tmp_path / "model-limits.json")
+    model_info.reset()
+    usage_log.disable()
+    yield
+    model_info.reset()
+    usage_log.disable()
+
+
+@pytest.fixture(autouse=True)
 def memory_keyring(monkeypatch):
     """Nie den echten Schlüsselspeicher des Rechners anfassen."""
     backend = MemoryKeyring()

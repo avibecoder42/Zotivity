@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from zotivity import __version__, paths
+from zotivity import __version__, model_info, paths, usage_log
 from zotivity.i18n import tr, tr_exact, tr_fields
 from zotivity.catalog import EMBEDDING_PRESETS, PROVIDERS, sort_chat_models
 from zotivity.embeddings import EmbeddingError, make_embedder
@@ -85,6 +85,27 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
     reviews = ReviewService(engine)
     scheduler = BackgroundScheduler(engine, on_exit=on_idle_exit or on_exit, exit_after_minutes=exit_after_minutes)
     keys = get_store()
+    # Protokoll der Modellaufrufe (Kosten in der Leiste und unter Sprachmodelle, gelernte Denklänge)
+    try:
+        usage_log.enable(lambda: engine.settings.llm)
+    except Exception:  # noqa: BLE001 - ohne Protokoll weiter
+        log.exception("Protokoll der Modellaufrufe nicht verfügbar")
+
+    def refresh_model_info(force: bool = False) -> dict:
+        """Modell-Infos (Preise, Grenzen, Empfehlungen) aus dem Zotivity-Repo holen und die Preise der Recherche
+        nachführen."""
+        from zotivity.research_adapters import sync_prices
+
+        info = model_info.refresh(force=force)
+        sync_prices(engine.settings.llm)
+        return info
+
+    def default_models(pid: str) -> tuple[str, str]:
+        """Haupt- und Hilfsmodell beim Wechsel auf einen Anbieter: die Empfehlung der Modell-Infos, sonst der Katalog."""
+        info = PROVIDERS[pid]
+        main = (model_info.recommended(pid, "main") or {}).get("model") or info.default_main
+        helper = (model_info.recommended(pid, "helper") or {}).get("model") or info.default_helper or main
+        return main, helper
 
     def repair_references():
         """Belege auf in Zotero gelöschte Einträge auf eine noch vorhandene Kopie umstellen (references.py)."""
@@ -100,6 +121,8 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         scheduler.start()
         threading.Thread(target=refresh_model_catalog, name="model-catalog", daemon=True).start()
         threading.Thread(target=repair_references, name="references", daemon=True).start()
+        if engine.settings.model_info_on_start:
+            threading.Thread(target=refresh_model_info, name="model-info", daemon=True).start()
         yield
         scheduler.stop()
         engine.shutdown()
@@ -201,11 +224,12 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         if not with_key:
             return
         info = with_key[0]
+        main, helper = default_models(info.id)
         patch = {}
         if not provider_ready(llm.provider):
-            patch.update(provider=info.id, model=info.default_main)
+            patch.update(provider=info.id, model=main)
         if not provider_ready(llm.helper_provider):
-            patch.update(helper_provider=info.id, helper_model=info.default_helper or info.default_main)
+            patch.update(helper_provider=info.id, helper_model=helper)
         engine.settings_store.update({"llm": patch})
         log.info("Sprachmodell auf %s umgestellt (kein Schlüssel für den bisherigen Anbieter)", info.label)
 
@@ -290,7 +314,51 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
             "jobs": [j for j in engine.jobs.list() if j["status"] in ("queued", "running")],
             "index_queue": queue_list(),
             "keystore": keys.backend_info(),
+            # geschätzte Kosten seit dem Start von Zotivity (nur Modelle mit Preis) für die Leiste
+            "costs": session_costs(),
         }
+
+    def session_costs() -> dict:
+        try:
+            return usage_log.session_costs()
+        except Exception:  # noqa: BLE001 - die Leiste darf daran nicht scheitern
+            log.exception("Kosten der Sitzung nicht lesbar")
+            return {"cost": {}, "models": []}
+
+    # -- Kosten (Schätzung) und Modell-Infos ------------------------------------------------
+    @app.get("/api/usage")
+    def usage_summary(all: bool = False):  # noqa: A002 - Name des Abfrageparameters
+        return usage_log.summary(all_rows=all)
+
+    @app.put("/api/usage/since")
+    def usage_since(body: dict = Body(...)):
+        """«Ab heute neu zählen» ({"since": "now"}) bzw. «Alles zeigen» ({"since": null}) – gelöscht wird nichts."""
+        usage_log.set_since(time.time() if body.get("since") else None)
+        return usage_log.summary()
+
+    @app.get("/api/model-info")
+    def get_model_info():
+        d = model_info.data()
+        return {"status": model_info.status(), "recommendations": d["recommendations"], "models": d["models"],
+                "auto_cap": model_info.AUTO_CAP, "auto_unknown": model_info.AUTO_UNKNOWN}
+
+    @app.post("/api/model-info/refresh")
+    def post_model_info_refresh():
+        return refresh_model_info(force=True)
+
+    @app.get("/api/model-info/model")
+    def get_model_facts(provider: str, model: str):
+        """Was Zotivity über ein Modell weiss (Sprachmodelle, Experten): Ausgabe bei «Automatisch», Preis (eigener
+        oder aus den Modell-Infos), Empfehlungen und ob es abgeschaltet wird."""
+        from zotivity import pricing
+
+        own = pricing.price_for(engine.settings.llm, provider, model)
+        info = pricing.price_for(None, provider, model)
+        return {"max_output": model_info.max_output(provider, model),
+                "auto": model_info.output_limit(SimpleNamespace(max_output_tokens=0), provider, model),
+                "price": own.as_dict() if own else None, "info_price": info.as_dict() if info else None,
+                "recommended": model_info.recommendation_for(provider, model),
+                "deprecated": model_info.deprecation(provider, model)}
 
     def index_detail(x: dict, label: str | None) -> str:
         """„3 von 10 Dokumenten mit bge-m3 durchsuchbar · 2 Texte einzubetten · 5 Texte zu aktualisieren“."""
@@ -422,11 +490,12 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         info = PROVIDERS[provider]
         llm = engine.settings.llm
         if info.chat and info.default_main:
+            main, helper = default_models(provider)
             patch = {}
             if not provider_ready(llm.provider) or llm.provider == provider and not llm.model:
-                patch.update(provider=provider, model=info.default_main)
+                patch.update(provider=provider, model=main)
             if not provider_ready(llm.helper_provider):
-                patch.update(helper_provider=provider, helper_model=info.default_helper or info.default_main)
+                patch.update(helper_provider=provider, helper_model=helper)
             if patch:
                 new = engine.settings_store.update({"llm": patch}).llm
                 switched = {"provider": info.label, "model": new.model, "helper_model": new.helper_model}
@@ -482,8 +551,9 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         if provider_ready(provider):
             loaded = make_chat_model(provider, "probe", engine.settings.llm).list_models()
         models = sort_chat_models(provider, loaded or list(info.chat_models))
-        return {"models": models, "loaded": bool(loaded), "default_main": info.default_main,
-                "default_helper": info.default_helper}
+        main, helper = default_models(provider) if info.chat and info.default_main else (info.default_main,
+                                                                                          info.default_helper)
+        return {"models": models, "loaded": bool(loaded), "default_main": main, "default_helper": helper}
 
     @app.get("/api/providers/{provider}/efforts")
     def provider_efforts(provider: str, model: str = ""):

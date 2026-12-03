@@ -13,6 +13,7 @@ from zotivity.llm.base import (
     StreamEvent,
     Usage,
     UsageMeter,
+    lower_limit_from_error,
     parse_json,
     retry_after_truncation,
     truncation,

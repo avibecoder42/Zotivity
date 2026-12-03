@@ -5,7 +5,7 @@ import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, notice, renderMenu, spinner, progressRing, openMenu, fitToWindow } from '../ui/components.js';
-import { fmtInt, fmtDuration, copyToClipboard } from '../core/util.js';
+import { fmtInt, fmtNum, fmtDuration, copyToClipboard } from '../core/util.js';
 import { canZoom, currentZoom, setZoom, stepZoom, ZOOMS } from '../core/zoom.js';
 import { guideView, setupMissing } from './guide.js';
 import { startView } from './start.js';
@@ -108,6 +108,20 @@ function coverageItem(s) {
     : t('{n} Abschnitte durchsuchbar', { n: fmtInt(cov ? cov.embedded : s.index.embedded || 0) })));
 }
 
+// Geschätzte Kosten seit dem Start von Zotivity (nur Modelle mit Preis); Klick öffnet die Kachel unter Sprachmodelle
+export const fmtMoney = (v, cur) => `${v > 0 && v < 0.01 ? '< 0.01' : fmtNum(v, 2)} ${cur}`;
+export const fmtCosts = cost => Object.entries(cost || {}).map(([cur, v]) => fmtMoney(v, cur)).join(' + ');
+
+function costItem(s) {
+  const c = s.costs;
+  if (!c || !c.cost || !Object.keys(c.cost).length) return null;
+  const lines = (c.models || []).map(m => `${m.model}: ${fmtCosts(m.cost)} (${m.requests === 1 ? t('1 Aufruf') : t('{n} Aufrufe', { n: fmtInt(m.requests) })})`);
+  const title = [t('Geschätzte Kosten seit dem Start von Zotivity – eine Schätzung, massgebend ist die Abrechnung beim Anbieter.'), ...lines,
+    c.later ? t('Teils mit dem Preis von heute nachgerechnet (damals war kein Preis bekannt).') : null, t('Klicken für Woche, Monat und Gesamt.')].filter(Boolean).join('\n');
+  return h('button', { class: 'status-item link', title, onclick: () => { ui('settings', {}).tab = 'models'; navigate('settings'); } },
+    icon('coins', 14), h('span', null, t('Sitzung ≈ {c}', { c: fmtCosts(c.cost) })));
+}
+
 function statusbar() {
   const s = state.status;
   if (!s) {
@@ -139,6 +153,7 @@ function statusbar() {
     // Wartende Indexierläufe: nur die Zahl, die Liste steht in der Ansicht Index
     s.index_queue && s.index_queue.length ? h('button', { class: 'status-item link', title: s.index_queue.map((e, i) => `${i + 1}. ${e.title}`).join('\n'), onclick: () => navigate('index') },
       icon('queue', 14), h('span', null, s.index_queue.length === 1 ? t('1 Lauf wartet') : t('{n} Läufe warten', { n: s.index_queue.length }))) : null,
+    costItem(s),
     zoomItem(),
     h('span', { class: 'status-item muted' }, `v${s.version}`));
 }

@@ -7,7 +7,7 @@ import os
 import threading
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from zotivity import paths
 
@@ -107,15 +107,33 @@ class LLMSettings(BaseModel):
     helper_model: str = "claude-haiku-5-5"
     # None = Standard des Modells (manche Modelle akzeptieren keine Temperatur)
     temperature: float | None = Field(None, ge=0, le=2)
-    max_output_tokens: int = Field(16000, ge=256, le=128000)
+    # 0 = «Automatisch»: je Aufgabe und Modell bis zur Grenze des Modells, höchstens 64 000 (model_info.output_limit);
+    # eine eingetragene Zahl ist die harte Grenze. Das Denken zählt bei allen Anbietern zu diesem Limit.
+    max_output_tokens: int = Field(0, ge=0, le=128000)
     # Denk-/Reasoning-Tiefe (Claude: effort, OpenAI/DeepSeek/Mistral: reasoning_effort, Gemini: thinking_level)
     effort: Effort = ""
     helper_effort: Effort = "low"
     base_urls: dict[str, str] = Field(default_factory=dict)
     request_timeout: float = Field(600.0, ge=10)
-    # Selbst gepflegte Preise je Modell: [Eingabe, Ausgabe] pro 1 Mio. Tokens (für Kostenschätzungen)
+    # Selbst gepflegte Preise je Modell: [Eingabe, Ausgabe] oder [Eingabe, Ausgabe, gelesener Cache] pro 1 Mio. Tokens
+    # (für Kostenschätzungen; gehen den Modell-Infos vor)
     prices: dict[str, list[float]] = Field(default_factory=dict)
     price_currency: str = "USD"
+
+    @field_validator("max_output_tokens")
+    @classmethod
+    def _auto_or_enough(cls, v: int) -> int:
+        if 0 < v < 256:
+            raise ValueError("0 (Automatisch) oder mindestens 256")
+        return v
+
+    @field_validator("prices")
+    @classmethod
+    def _price_lists(cls, v: dict[str, list[float]]) -> dict[str, list[float]]:
+        for model, p in v.items():
+            if len(p) not in (2, 3) or any(x < 0 for x in p):
+                raise ValueError(f"Preis für {model}: Eingabe, Ausgabe und wahlweise Cache, nicht negativ")
+        return v
 
 
 class RetrievalSettings(BaseModel):
@@ -209,7 +227,7 @@ class FulltextSettings(BaseModel):
 
 
 class Settings(BaseModel):
-    version: int = 2
+    version: int = 3
     # Sprache der Oberfläche (Wörterbücher in static/js/i18n) und der KI-Ausgaben („auto“ = Sprache der Frage)
     language: str = Field("de", pattern=r"^[a-z]{2}$")
     output_language: str = Field("auto", pattern=r"^(auto|[a-z]{2})$")
@@ -220,6 +238,8 @@ class Settings(BaseModel):
     citation_no_page: str = Field("o. S.", max_length=40)
     # Beim Start das neueste Release auf GitHub abfragen (die Quelle ist fest, s. updates.py; früher „update_url“)
     check_updates_on_start: bool = True
+    # Modell-Infos (Preise, Grenzen, Empfehlungen) höchstens einmal am Tag aus dem Zotivity-Repo holen (model_info.py)
+    model_info_on_start: bool = True
     # Zentraler Katalog der Embedding-Modelle (HTTPS oder Datei), leer = nur der mitgelieferte Katalog
     model_catalog_url: str = ""
     # Presets für Such- und Antwortwerte: eingebaute (siehe presets.py) und eigene
@@ -255,6 +275,12 @@ def _migrate(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(types, list):  # Word und OpenDocument lesen (neu in 0.9.0)
             raw["indexing"]["content_types"] = types + [t for t in OFFICE_TYPES if t not in types]
         raw["version"] = 2
+    if int(raw.get("version") or 1) < 3:
+        # «Max. Output-Token»: Der frühere Standard 16 000 wird «Automatisch» (1.3.5); selbst eingetragene Zahlen bleiben
+        llm = raw.get("llm")
+        if isinstance(llm, dict) and llm.get("max_output_tokens") == 16000:
+            llm["max_output_tokens"] = 0
+        raw["version"] = 3
     return raw
 
 

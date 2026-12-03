@@ -102,7 +102,7 @@ def test_saving_the_outline_keeps_written_text(zengine):
     state = svc.get(rid)["state"]
     assert [s["text"] for s in state["sections"]] == [TEXT["Einleitung"], "", TEXT["Schluss"], TEXT["Befunde"]]
     assert missing_sections(state) == [1]
-    assert state["check"]["missing_sections"] == [{"index": 1, "heading": "Methoden"}]
+    assert state["check"]["missing_sections"] == [{"index": 1, "heading": "Methoden", "reasons": []}]
     assert state["check"]["incomplete_sections"] == []  # die Lücke gilt nicht als „endet mitten im Satz“
     svc.write(Job("review", "t"), rid)
     assert len(model.calls) == 1 and "Abschnitt „Methoden“" in model.calls[0][0]

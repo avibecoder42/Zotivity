@@ -2,11 +2,11 @@
 import { h } from '../core/vdom.js';
 import { state, update, ui, toast, run, openModal, closeModal, confirmDialog, saveSettings, loadSettings, loadPresets, loadKeys, loadStatus, loadSetup, watchJob, runningJob, providerLabel } from '../core/store.js';
 import * as api from '../core/api.js';
-import { t, LANGUAGES, OUTPUT_LANGUAGES, languageName } from '../core/i18n.js';
+import { t, LANGUAGES, OUTPUT_LANGUAGES, languageName, language, locale } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, card, foldCard, notice, spinner, progress, field, textInput, select, segmented, toggle, numberInput, badge, combo, paneProps, splitter } from '../ui/components.js';
 import { fmtInt, fmtAgo, fmtNum, fmtBytes } from '../core/util.js';
-import { navigate, viewHeader } from './shell.js';
+import { navigate, viewHeader, fmtCosts } from './shell.js';
 import { zoteroHelp, setupCard } from './setup.js';
 import { loadInfo } from './research/common.js';
 import { installedModelsCard, compareButton, builtinOptionsCard, adoptNotice, activateSpace } from './embedmodels.js';
@@ -105,7 +105,8 @@ function citationStyleCard() {
 
 function st() {
   return ui('settings', { tab: 'setup', keyProvider: null, keyDraft: '', models: {}, modelsLoading: {}, tests: {}, testing: {},
-    embModels: {}, embTesting: false, embTest: null, spaces: null, defaults: null, info: null, idxStats: null, update: null, checking: false, loads: {}, efforts: {} });
+    embModels: {}, embTesting: false, embTest: null, spaces: null, defaults: null, info: null, idxStats: null, update: null, checking: false, loads: {}, efforts: {},
+    minfo: {}, modelInfo: null, usage: null, usageAt: 0, refreshingInfo: false });
 }
 
 const catalogOf = id => (state.catalog ? state.catalog.providers.find(p => p.id === id) : null) || { id, label: id, chat_models: [], embedding_models: [] };
@@ -231,16 +232,23 @@ function roleRow(role) {
   const test = s.tests[role];
   const chatProviders = state.catalog.providers.filter(x => x.chat);
   const setLLM = patch => { s.tests[role] = null; return saveSettings({ llm: patch }).then(() => { loadStatus(); loadSetup(); }); };
+  const rec = recommendationFor(pid, role);
   const hints = {};
-  if (p.default_main) hints[p.default_main] = isMain ? t('empfohlen') : '';
-  if (p.default_helper) hints[p.default_helper] = isMain ? hints[p.default_helper] || '' : t('empfohlen');
+  if (rec) hints[rec.model] = t('empfohlen');
+  else {
+    if (p.default_main) hints[p.default_main] = isMain ? t('empfohlen') : '';
+    if (p.default_helper) hints[p.default_helper] = isMain ? hints[p.default_helper] || '' : t('empfohlen');
+  }
+  const facts = modelFacts(pid, model);
   return h('div', { class: 'role' },
     h('div', { class: 'role-head' }, h('div', { class: 'role-title' }, icon(isMain ? 'ai' : 'layers', 16), isMain ? t('Hauptmodell') : t('Hilfsmodell')),
       h('div', { class: 'muted small' }, isMain ? t('Antworten, Gliederung und Text des Forschungsstands') : t('Suchanfragen, Vorauswahl der Texte – darf günstig und schnell sein'))),
     h('div', { class: 'role-grid' },
       field(t('Anbieter'), select({ value: pid, onChange: v => {
         const np = catalogOf(v);
-        setLLM(isMain ? { provider: v, model: np.default_main || np.chat_models[0] || '' } : { helper_provider: v, helper_model: np.default_helper || np.default_main || np.chat_models[0] || '' });
+        const r2 = recommendationFor(v, role);
+        const m2 = r2 ? r2.model : isMain ? np.default_main || np.chat_models[0] || '' : np.default_helper || np.default_main || np.chat_models[0] || '';
+        setLLM(isMain ? { provider: v, model: m2 } : { helper_provider: v, helper_model: m2 });
       }, options: chatProviders.map(x => ({ value: x.id, label: t(x.label) + (providerReady(x.id) ? '' : ` – ${t('kein Schlüssel')}`) })) })),
       field(t('Modell'), h('div', { class: 'row nowrap' },
         h('div', { class: 'grow' }, combo({ value: model, options: modelOptions(pid), hints, openOnFocus: true, label: t('Modell'), placeholder: p.default_main,
@@ -248,7 +256,11 @@ function roleRow(role) {
         s.modelsLoading[pid] ? spinner(14) : null),
       { hint: r ? (r.loaded ? t('{n} Modelle von {p} geladen', { n: r.models.length, p: t(p.label) }) : t('Vorschläge – mit gültigem Schlüssel wird die aktuelle Liste geladen')) : null }),
       effortField(pid, model, effort, v => setLLM(isMain ? { effort: v } : { helper_effort: v }))),
-    priceRow(model),
+    recommendationNotice(role, pid, model, effort, rec, setLLM),
+    facts && facts.deprecated && notice('warning', deprecationText(model, facts.deprecated),
+    facts.deprecated.replacement && h('div', { class: 'notice-actions' }, btn(t('Auf {r} wechseln', { r: facts.deprecated.replacement }), { size: 'sm',
+      onClick: () => setLLM(isMain ? { model: facts.deprecated.replacement } : { helper_model: facts.deprecated.replacement }) }))),
+    priceRow(pid, model),
     !providerReady(pid) && notice('warning', t('Für {p} ist kein API-Schlüssel gespeichert.', { p: t(p.label) }),
       h('div', { class: 'notice-actions' }, btn(t('Schlüssel eingeben'), { size: 'sm', onClick: () => { s.keyProvider = pid; update(); } })),
       { dismiss: `nokey:llm:${pid}`, session: true }),
@@ -262,28 +274,162 @@ function roleRow(role) {
         : h('span', { class: 'danger-text small' }, icon('alert', 14), ' ', test.error))));
 }
 
-// Selbst gepflegte Preise je Modell (für Kostenschätzungen im Forschungsstand)
-function priceRow(model) {
+// Modell-Infos (Preise, Grenzen, Empfehlungen; model_info.py): einmal die Liste, je Modell die Angaben
+function modelInfoData() {
+  const s = st();
+  if (!s.modelInfo) loadOnce('modelinfo', async () => { s.modelInfo = await api.get('/api/model-info'); });
+  return s.modelInfo;
+}
+
+function modelFacts(pid, model) {
+  const s = st();
+  const k = `${pid}|${model}`;
+  if (pid && model && !(k in s.minfo)) {
+    loadOnce(`minfo:${k}`, async () => {
+      s.minfo[k] = await api.get(`/api/model-info/model?provider=${encodeURIComponent(pid)}&model=${encodeURIComponent(model)}`);
+    });
+  }
+  return s.minfo[k] || null;
+}
+
+const recommendationFor = (pid, role) => {
+  const d = modelInfoData();
+  return ((d && d.recommendations && d.recommendations.items) || []).find(x => x.provider === pid && x.role === role) || null;
+};
+const recNote = x => (language() === 'en' && x.note_en) || x.note || '';
+const recBasis = () => {
+  const r = (modelInfoData() || {}).recommendations;
+  return r ? t('Grundlage der Empfehlungen ({d}): {b}', { d: fmtDay(r.updated), b: (language() === 'en' && r.basis_en) || r.basis }) : '';
+};
+const fmtDay = iso => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return language() === 'de' ? `${+d}.${+m}.${y}` : iso; };
+
+// Abschaltung eines Modells: angekündigt oder schon geschehen, mit Nachfolger, falls bekannt
+function deprecationText(model, dep) {
+  const vals = { m: model, d: fmtDay(dep.date), r: dep.replacement };
+  const past = dep.date < new Date().toISOString().slice(0, 10);
+  if (past) return dep.replacement ? t('{m} wurde am {d} abgeschaltet. Nachfolger: {r}.', vals) : t('{m} wurde am {d} abgeschaltet.', vals);
+  return dep.replacement ? t('{m} wird am {d} abgeschaltet. Nachfolger: {r}.', vals) : t('{m} wird am {d} abgeschaltet.', vals);
+}
+
+// Empfehlung für diese Rolle beim gewählten Anbieter: Hinweis mit Knopf, wenn Modell oder Denktiefe abweichen
+function recommendationNotice(role, pid, model, effort, rec, setLLM) {
+  if (!rec) return null;
+  const names = EFFORT_NAMES();
+  const isMain = role === 'main';
+  const sameModel = rec.model === model;
+  if (sameModel && (!rec.effort || rec.effort === effort)) {
+    return h('p', { class: 'muted small', title: recBasis() }, badge(t('empfohlen'), 'accent'), ' ', recNote(rec));
+  }
+  const text = sameModel ? t('Empfohlene Denktiefe für {m}: „{e}“.', { m: model, e: names[rec.effort] || rec.effort })
+    : rec.effort ? t('Empfehlung für {p}: {m} mit Denktiefe „{e}“.', { p: providerLabel(pid), m: rec.model, e: names[rec.effort] || rec.effort })
+      : t('Empfehlung für {p}: {m}.', { p: providerLabel(pid), m: rec.model });
+  const patch = isMain ? { model: rec.model, ...(rec.effort ? { effort: rec.effort } : {}) }
+    : { helper_model: rec.model, ...(rec.effort ? { helper_effort: rec.effort } : {}) };
+  return notice('info', h('span', { title: recBasis() }, text, ' ', h('span', { class: 'muted' }, recNote(rec))),
+    h('div', { class: 'notice-actions' }, btn(t('Empfehlung übernehmen'), { size: 'sm', onClick: () => setLLM(patch) })),
+    { dismiss: `rec:${role}:${pid}:${rec.model}:${rec.effort}:${model}:${effort}` });
+}
+
+// Preise je Modell für Kostenschätzungen: eigene Werte gehen vor, sonst gilt der Preis aus den Modell-Infos (grau)
+function priceRow(pid, model) {
   const llm = state.settings.llm;
   const prices = llm.prices || {};
-  const [pin, pout] = prices[model] || [null, null];
+  const own = prices[model] || [];
+  const f = modelFacts(pid, model);
+  const ip = f && f.info_price;
   const setPrice = (i, v) => {
     const next = { ...prices };
-    const cur = [...(next[model] || [null, null])];
+    const cur = [own[0] ?? null, own[1] ?? null, own[2] ?? null];
     cur[i] = v;
-    if (cur[0] == null && cur[1] == null) delete next[model]; else next[model] = [cur[0] ?? 0, cur[1] ?? 0];
+    if (cur.every(x => x == null)) delete next[model];
+    else next[model] = cur[2] == null ? [cur[0] ?? 0, cur[1] ?? 0] : [cur[0] ?? 0, cur[1] ?? 0, cur[2]];
+    st().minfo = {};
     saveSettings({ llm: { prices: next } });
   };
-  return h('div', { class: 'price-row' },
-    h('span', { class: 'muted small' }, t('Preis von {m} pro 1 Mio. Tokens (optional, für Kostenschätzungen):', { m: model })),
-    h('label', { class: 'price-field' }, h('span', { class: 'small' }, t('Input-Token')), numberInput({ value: pin, min: 0, max: 1000, step: 0.1, nullable: true, placeholder: '–', onChange: v => setPrice(0, v) })),
-    h('label', { class: 'price-field' }, h('span', { class: 'small' }, t('Output-Token')), numberInput({ value: pout, min: 0, max: 1000, step: 0.5, nullable: true, placeholder: '–', onChange: v => setPrice(1, v) })),
-    select({ value: llm.price_currency, class: 'currency', options: ['USD', 'EUR', 'CHF'], onChange: v => saveSettings({ llm: { price_currency: v } }) }));
+  const ph = v => (v == null ? '–' : String(v));
+  const num = (i, label, step, title) => h('label', { class: 'price-field', title }, h('span', { class: 'small' }, label),
+    numberInput({ value: own[i] ?? null, min: 0, max: 1000, step, nullable: true, placeholder: ip ? ph([ip.input, ip.output, ip.cache_read][i]) : '–', onChange: v => setPrice(i, v) }));
+  const note = own.length ? t('Eigener Preis in {c} – er gilt vor dem Preis aus den Modell-Infos.', { c: llm.price_currency })
+    : ip ? t('Leer = Preis aus den Modell-Infos (grau, in USD).')
+      : t('Für dieses Modell ist kein Preis bekannt – ohne Eintrag zeigt Zotivity dafür keine Kosten.');
+  return h('div', { class: 'stack-sm' },
+    h('div', { class: 'price-row' },
+      h('span', { class: 'muted small' }, t('Preis von {m} pro 1 Mio. Tokens (für Kostenschätzungen):', { m: model })),
+      num(0, t('Input-Token'), 0.1), num(1, t('Output-Token'), 0.5),
+      num(2, t('Cache gelesen'), 0.01, t('Preis für Eingabe, die der Anbieter aus dem Zwischenspeicher liest (meist ein Zehntel). Leer = wie Input.')),
+      select({ value: llm.price_currency, class: 'currency', options: ['USD', 'EUR', 'CHF'], onChange: v => saveSettings({ llm: { price_currency: v } }) })),
+    h('p', { class: 'muted small' }, note, ' ', t('Alle Kosten in Zotivity sind Schätzungen; massgebend ist die Abrechnung beim Anbieter.')));
+}
+
+// Kosten (Schätzung) aus dem Protokoll der Modellaufrufe: Sitzung, Woche, Monat, gesamt und je Modell
+function costCard() {
+  const s = st();
+  if (!s.usage || Date.now() - s.usageAt > 30000) {
+    loadOnce('usage', async () => { s.usage = await api.get('/api/usage'); s.usageAt = Date.now(); });
+  }
+  const u = s.usage;
+  if (!u) return card(t('Kosten (Schätzung)'), 'coins', spinner(16));
+  if (!u.enabled) return null;
+  const p = u.periods;
+  const cell = x => (x.cost && Object.keys(x.cost).length ? fmtCosts(x.cost) + (x.later ? ' *' : '') : '–');
+  const from = u.since || u.first;
+  const setSince = async since => { s.usage = await run(() => api.put('/api/usage/since', { since })); s.usageAt = Date.now(); update(); };
+  const unpriced = p.total.unpriced_requests;
+  const later = Object.values(p).some(x => x.later) || u.models.some(m => m.later);
+  const modelCost = m => m.category === 'local' ? h('span', { class: 'muted', title: t('Läuft auf diesem Rechner – keine Kosten beim Anbieter.') }, t('lokal'))
+    : m.category === 'no_price' ? h('span', { class: 'muted', title: t('Für dieses Modell ist kein Preis bekannt. Preis beim Modell eintragen.') }, t('kein Preis'))
+      : fmtCosts(m.cost) + (m.later ? ' *' : '');
+  return card(t('Kosten (Schätzung)'), 'coins', h('div', { class: 'stack' },
+    h('div', { class: 'stats-row' },
+      stat(t('Sitzung'), cell(p.session)), stat(t('Diese Woche'), cell(p.week)), stat(t('Dieser Monat'), cell(p.month)),
+      stat(from ? t('Gesamt seit {d}', { d: new Date(from * 1000).toLocaleDateString(locale()) }) : t('Gesamt'), cell(p.total))),
+    u.models.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, h('th', null, t('Modell')), h('th', { class: 'num' }, t('Aufrufe')), h('th', { class: 'num' }, t('Input-Token')),
+        h('th', { class: 'num', title: t('Davon Denken: nur, wenn der Anbieter es meldet (Gemini, OpenAI-kompatible Server)') }, t('Output-Token (davon Denken)')),
+        h('th', { class: 'num' }, t('Kosten')))),
+      h('tbody', null, u.models.map(m => h('tr', { key: `${m.provider}/${m.model}/${m.kind}` },
+        h('td', null, h('b', null, m.model), h('span', { class: 'muted small' }, ` · ${providerLabel(m.provider)}${m.kind === 'embedding' ? ` · ${t('Embedding')}` : ''}`)),
+        h('td', { class: 'num' }, fmtInt(m.requests)), h('td', { class: 'num' }, fmtInt(m.input_tokens)),
+        h('td', { class: 'num' }, fmtInt(m.output_tokens), m.thinking_tokens ? h('span', { class: 'muted' }, ` (${fmtInt(m.thinking_tokens)})`) : null),
+        h('td', { class: 'num nowrap' }, modelCost(m))))))) : h('p', { class: 'muted small' }, t('Noch keine Aufrufe gezählt.')),
+    unpriced ? h('p', { class: 'muted small' }, unpriced === 1 ? t('1 Aufruf ohne bekannten Preis ist nicht mitgezählt.') : t('{n} Aufrufe ohne bekannten Preis sind nicht mitgezählt.', { n: fmtInt(unpriced) })) : null,
+    later ? h('p', { class: 'muted small' }, t('* teils mit dem Preis von heute nachgerechnet, weil damals keiner bekannt war.')) : null,
+    h('p', { class: 'muted small' }, t('Schätzung aus den Token, die die Anbieter melden, und dem Preis zum Zeitpunkt des Aufrufs – massgebend ist die Abrechnung beim Anbieter. Gespeichert werden nur Zahlen, keine Texte (usage.sqlite3 im Datenordner).')),
+    h('div', { class: 'row' },
+      btn(t('Ab heute neu zählen'), { size: 'sm', icon: 'refresh', title: t('„Gesamt“ zählt ab jetzt; gelöscht wird nichts.'), onClick: () => setSince('now') }),
+      u.since && btn(t('Alles zeigen'), { size: 'sm', kind: 'ghost', title: t('„Gesamt“ wieder ab dem ersten Aufruf'), onClick: () => setSince(null) }))),
+  { key: 'costs' });
+}
+
+// Herkunft und Stand der Modell-Infos, Abruf beim Start ein- oder ausschalten
+function modelInfoCard() {
+  const s = st();
+  const d = modelInfoData();
+  const ms = d && d.status;
+  const refresh = async () => {
+    s.refreshingInfo = true; update();
+    try {
+      const r = await api.post('/api/model-info/refresh');
+      s.modelInfo = null; s.minfo = {};
+      toast(r.error ? t('Modell-Infos nicht abrufbar: {e}', { e: r.error }) : t('Modell-Infos vom {d} geladen.', { d: fmtDay(r.updated) }), r.error ? 'warning' : 'success', 6000);
+    } catch (err) { toast(err.message, 'error', 8000); }
+    s.refreshingInfo = false; update();
+  };
+  return card(t('Preise, Grenzen und Empfehlungen'), 'info', h('div', { class: 'stack-sm' },
+    h('p', { class: 'muted small' }, t('Zotivity kennt Preise, Ausgabegrenzen und Modell-Empfehlungen aus einer Datei im Zotivity-Repository auf GitHub. Preise und Grenzen werden wöchentlich aus der öffentlichen Preisliste von LiteLLM nachgeführt; die Empfehlungen werden von Hand geprüft.')),
+    ms && h('div', { class: 'row' },
+      h('span', { class: 'small' }, t('Stand: {d}', { d: fmtDay(ms.updated) }), ' · ', ms.origin === 'abgerufen' ? t('von GitHub abgerufen') : t('mit dieser Version geliefert')),
+      h('span', { class: 'spacer' }),
+      btn(t('Jetzt abrufen'), { size: 'sm', icon: 'refresh', busy: s.refreshingInfo, onClick: refresh })),
+    d && d.recommendations && d.recommendations.basis && h('p', { class: 'muted small' }, recBasis()),
+    toggle({ checked: state.settings.model_info_on_start, label: t('Beim Start nach neuen Modell-Infos fragen (höchstens einmal am Tag)'), onChange: v => set('model_info_on_start', v) }),
+    h('p', { class: 'muted small' }, t('Dabei sieht GitHub die IP-Adresse dieses Rechners, sonst nichts. Ausgeschaltet nutzt Zotivity die mit dieser Version gelieferten Angaben.'))));
 }
 
 function modelsTab() {
   return [keyCard(), card(t('Modelle'), 'ai', h('div', { class: 'stack' }, roleRow('main'), h('div', { class: 'divider' }), roleRow('helper'),
-    h('p', { class: 'muted small' }, t('Tipp: Ein starkes Hauptmodell und ein günstiges Hilfsmodell desselben Anbieters sind meist die beste Kombination. Für die Auswertungsblätter lässt sich unter „Experten“ wählen, welches Modell sie schreibt.'))))];
+    h('p', { class: 'muted small' }, t('Tipp: Ein starkes Hauptmodell und ein günstiges Hilfsmodell desselben Anbieters sind meist die beste Kombination. Für die Auswertungsblätter lässt sich unter „Experten“ wählen, welches Modell sie schreibt.')))),
+  costCard(), modelInfoCard()];
 }
 
 // ------------------------------------------------------------------ Embedding
@@ -645,7 +791,9 @@ const ADVANCED = () => [
         help: t('Umfang „In Etappen“ liest Texte über der Grenze kapitelweise. Das Hilfsmodell ist günstiger, das Hauptmodell gründlicher. Die Etappen richten sich nach der Grenze dieses Modells (höchstens 40 000 Tokens je Etappe).') }]]) },
   { id: 'llm', title: t('Sprachmodell'), icon: 'ai', fields: [
     ['llm.temperature', t('Temperatur'), 'float', { min: 0, max: 2, step: 0.1, nullable: true, help: t('Leer = Standard des Modells. Neuere Claude-Modelle akzeptieren keine Temperatur.') }],
-    ['llm.max_output_tokens', t('Max. Output-Token'), 'int', { min: 256, max: 128000, step: 1000 }],
+    ['llm.max_output_tokens', t('Max. Output-Token'), 'auto', { min: 256, max: 128000, step: 1000, fmt: v => (v ? fmtInt(v) : t('Automatisch')),
+      hint: autoOutputHint,
+      help: t('Höchstzahl Tokens je Antwort. Das Denken des Modells zählt bei allen Anbietern mit. „Automatisch“ nimmt das Maximum des Modells (höchstens 64 000; unbekannt: 16 000), lernt, wie viel es beim Forschungsstand denkt, und verkleinert, wenn der Server weniger erlaubt. Eine feste Zahl ist eine harte Obergrenze – zu klein, bleiben Abschnitte leer.') }],
     ['llm.request_timeout', t('Zeitlimit je Anfrage (Sekunden)'), 'int', { min: 10, max: 3600, step: 30 }],
   ] },
   { id: 'review', title: t('Forschungsstand'), icon: 'review', fields: [
@@ -683,6 +831,14 @@ const ADVANCED = () => [
   ] },
 ];
 
+// „Automatisch“: was das beim Hauptmodell heisst
+function autoOutputHint() {
+  if (get('llm.max_output_tokens')) return null;
+  const llm = state.settings.llm;
+  const f = modelFacts(llm.provider, llm.model);
+  return f ? t('Zurzeit für {m}: {n} Tokens.', { m: llm.model, n: fmtInt(f.auto) }) : null;
+}
+
 function fmtValue(v) {
   if (v === null || v === undefined || v === '') return t('leer');
   if (typeof v === 'boolean') return v ? t('an') : t('aus');
@@ -694,6 +850,11 @@ function settingControl(path, type, o = {}) {
   if (type === 'bool') return toggle({ checked: !!v, label: v ? t('an') : t('aus'), onChange: x => set(path, x) });
   if (type === 'select') return select({ value: v, options: o.options.map(([value, label]) => ({ value, label })), onChange: x => set(path, x) });
   if (type === 'text') return textInput({ value: v, onChange: x => set(path, x.trim()) });
+  if (type === 'auto') {
+    return h('div', { class: 'row nowrap' },
+      toggle({ checked: !v, label: t('Automatisch (empfohlen)'), onChange: x => set(path, x ? 0 : 16000) }),
+      v ? numberInput({ value: v, min: o.min, max: o.max, step: o.step || 1, int: true, onChange: x => set(path, x || 0) }) : null);
+  }
   return numberInput({ value: v, min: o.min, max: o.max, step: o.step || 1, int: type === 'int', nullable: o.nullable, placeholder: o.nullable ? t('Standard') : '', onChange: x => set(path, x) });
 }
 
@@ -799,8 +960,8 @@ function advancedTab() {
         h('div', { class: 'adv-grid' }, group.fields.map(([path, label, type, o = {}]) => {
           const isChanged = changed.some(c => c[0] === path);
           return h('div', { key: path, class: ['adv-field', isChanged && 'changed'] },
-            field(label, settingControl(path, type, o), { help: o.help, hint: isChanged ? h('span', null, t('Standard: {v}', { v: fmtValue(def(path)) }), ' ',
-              h('button', { type: 'button', class: 'link-btn', onclick: () => set(path, def(path)) }, t('zurücksetzen'))) : null }));
+            field(label, settingControl(path, type, o), { help: o.help, hint: isChanged ? h('span', null, t('Standard: {v}', { v: o.fmt ? o.fmt(def(path)) : fmtValue(def(path)) }), ' ',
+              h('button', { type: 'button', class: 'link-btn', onclick: () => set(path, def(path)) }, t('zurücksetzen'))) : o.hint ? o.hint() : null }));
         }))),
       { key: group.id, actions: changed.length ? btn(t('{n} zurücksetzen', { n: changed.length }), { size: 'sm', kind: 'ghost', icon: 'refresh',
         onClick: () => saveSettings(changed.reduce((acc, [path]) => mergeDeep(acc, patchOf(path, def(path))), {})) }) : null });

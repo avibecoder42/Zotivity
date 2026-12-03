@@ -40,12 +40,16 @@ class Usage:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     requests: int = 0
+    # davon fürs Denken (in output_tokens enthalten); None: der Anbieter meldet es nicht getrennt (Claude)
+    thinking_tokens: int | None = None
 
     def add(self, other: Usage) -> None:
         self.input_tokens += other.input_tokens
         self.output_tokens += other.output_tokens
         self.cache_read_tokens += other.cache_read_tokens
         self.requests += other.requests
+        if other.thinking_tokens is not None:
+            self.thinking_tokens = (self.thinking_tokens or 0) + other.thinking_tokens
 
     def as_dict(self) -> dict:
         return {
@@ -91,18 +95,47 @@ RECITATION_HINT = ("Wichtig: Ein erster Versuch brach ab, weil die Ausgabe eine 
 
 
 def retry_after_truncation(kind: str, params: GenParams, prompt: str, max_tokens_cap: int = 16000) -> tuple[GenParams, str]:
-    """Parameter und Auftrag für einen zweiten Versuch: mehr Platz bzw. kürzere wörtliche Zitate."""
+    """Parameter und Auftrag für einen zweiten Versuch: mehr Platz bzw. kürzere wörtliche Zitate. Weniger Platz als
+    beim ersten Versuch gibt es nie (auch wenn die Obergrenze kleiner ist)."""
     if kind == "length":
-        return replace(params, max_tokens=min(max_tokens_cap, max(params.max_tokens * 2, 8000))), prompt
+        more = min(max_tokens_cap, max(params.max_tokens * 2, 8000))
+        return replace(params, max_tokens=max(params.max_tokens, more)), prompt
     return params, f"{prompt}\n\n{RECITATION_HINT}"
 
 
-class UsageMeter:
-    """Thread-sicherer Zähler für Token-Verbrauch (pro Auftrag)."""
+_OUTPUT_LIMIT_WORDS = ("max_tokens", "max_output_tokens", "maxoutputtokens", "max_completion_tokens", "output tokens",
+                       "completion tokens")
 
-    def __init__(self):
+
+def lower_limit_from_error(message: str, current: int) -> int | None:
+    """Lehnt ein Anbieter die Grösse der Ausgabe ab, ein kleinerer Wert für einen zweiten Versuch – sonst None.
+    Nutzt die Zahlen der Meldung: Kontextlänge minus Eingabe (z. B. vLLM: „maximum context length is 131072 tokens
+    and your request has 100000 input tokens“) oder die erlaubte Grenze („at most 16384“); sonst die Hälfte."""
+    msg = (message or "").lower().replace(",", "").replace("'", "").replace("’", "")
+    if not any(w in msg for w in _OUTPUT_LIMIT_WORDS) or current <= 512:
+        return None
+    if not any(w in msg for w in ("too large", "exceed", "at most", "maximum", "less than or equal", "context",
+                                  "must be", "range", "limit")):
+        return None
+    ctx = re.search(r"maximum context length is (\d+)", msg)
+    inp = re.search(r"(\d+) (?:input|prompt) tokens", msg)
+    if ctx and inp:
+        room = int(ctx.group(1)) - int(inp.group(1)) - 64
+        return room if 256 <= room < current else None
+    allowed = [int(n) for n in re.findall(r"\d{3,7}", msg) if 256 <= int(n) < current]
+    if allowed:
+        return max(allowed)
+    return max(256, current // 2)
+
+
+class UsageMeter:
+    """Thread-sicherer Zähler für Token-Verbrauch (pro Auftrag). ``task`` nennt die Aufgabe im Protokoll der Aufrufe
+    (usage_log), z. B. den Titel des Auftrags."""
+
+    def __init__(self, task: str = ""):
         self._lock = threading.Lock()
         self.usage = Usage()
+        self.task = task
 
     def add(self, u: Usage | None) -> None:
         if u:
@@ -129,10 +162,25 @@ class ChatModel(ABC):
         return f"{self.provider}:{self.model}"
 
     def stream(self, system: str, messages: list[ChatMessage], params: GenParams) -> Iterator[StreamEvent]:
+        chars = 0
         for ev in self._stream(system, messages, params):
-            if ev.type == "done" and self.meter:
-                self.meter.add(ev.usage)
+            if ev.type == "text":
+                chars += len(ev.text)
+            elif ev.type == "done":
+                if self.meter:
+                    self.meter.add(ev.usage)
+                self._record(ev, params, chars)
             yield ev
+
+    def _record(self, ev: StreamEvent, params: GenParams, chars: int) -> None:
+        """Den Aufruf ins Protokoll (Kosten, gelernte Denklänge) – nur Zahlen."""
+        from zotivity import usage_log
+
+        u = ev.usage or Usage()
+        usage_log.record(self.provider, self.model, kind="chat", task=self.meter.task if self.meter else "",
+                         effort=params.effort, max_tokens=params.max_tokens, input_tokens=u.input_tokens,
+                         output_tokens=u.output_tokens, thinking_tokens=u.thinking_tokens,
+                         cache_read_tokens=u.cache_read_tokens, visible_chars=chars, stop=ev.stop_reason)
 
     def complete(self, system: str, messages: list[ChatMessage], params: GenParams) -> Completion:
         parts: list[str] = []
@@ -154,9 +202,11 @@ class ChatModel(ABC):
         c = self.complete(system, messages, params)
         kind = truncation(c.stop_reason)
         if kind:  # abgebrochen (unvollständiges JSON): einmal neu – mit mehr Platz bzw. kürzeren wörtlichen Zitaten
-            params, prompt = retry_after_truncation(kind, params, prompt)
-            messages = [ChatMessage("user", prompt)]
-            c = self.complete(system, messages, params)
+            retry, prompt = retry_after_truncation(kind, params, prompt, max(16000, params.max_tokens))
+            if kind != "length" or retry.max_tokens > params.max_tokens:  # gleicher Platz brächte nichts
+                params = retry
+                messages = [ChatMessage("user", prompt)]
+                c = self.complete(system, messages, params)
         text = c.text
         try:
             return parse_json(text)

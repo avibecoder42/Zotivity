@@ -23,7 +23,7 @@ from contextlib import contextmanager
 
 import httpx
 
-from zotivity import __version__, paths
+from zotivity import __version__, model_info, paths, pricing
 from zotivity.catalog import PROVIDERS
 from zotivity.i18n import tr
 from zotivity.keystore import SecretStore, SecretStoreError, get_store
@@ -202,7 +202,7 @@ class ResearchChat:
         self._settings = settings  # () -> Settings
         self._keys = keys or get_store()
         self._factory = factory
-        self.meter = UsageMeter()
+        self.meter = UsageMeter(task="Recherche")
         self._model = None
         self._model_id: tuple | None = None
         self._no_schema: set[tuple[str, str]] = set()  # (Anbieter, Modell) hat das Schema abgelehnt
@@ -294,20 +294,30 @@ class ResearchChat:
         except NETWORK_ERRORS:
             raise ResearchError(f"{self.vendor}: keine Verbindung (Netzwerk).", "ai_offline") from None
 
+    def _truncated(self, text: str) -> str:
+        if len((text or "").strip()) < 200:  # kaum sichtbarer Text: Das Denken hat das Limit aufgebraucht
+            return (f"{self.vendor}: Das Sprachmodell hat das ganze Ausgabelimit zum Denken gebraucht – unter "
+                    "Experten «Max. Output-Token» auf «Automatisch» stellen oder erhöhen, die Denktiefe senken oder "
+                    "kleinere Stapel versuchen.")
+        return f"{self.vendor}: Antwort abgeschnitten – kleinere Stapel versuchen."
+
     def _ask(self, system: str, prompt: str, schema: dict | None, native: bool, effort: str) -> object:
         if schema and not native:
             prompt += SCHEMA_HINT.format(schema=json.dumps(schema, ensure_ascii=False))
         llm = self._settings().llm
-        params = GenParams(max_tokens=llm.max_output_tokens, effort=effort, json_mode=True,
+        provider, model, _ = self._choice()
+        params = GenParams(max_tokens=model_info.output_limit(llm, provider, model), effort=effort, json_mode=True,
                            json_schema=schema if native else None)
         chat = self._chat_model()
         c = chat.complete(system, [ChatMessage("user", prompt)], params)
         kind = truncation(c.stop_reason)
         if kind:  # abgebrochen: einmal neu – mit mehr Platz bzw. kürzeren wörtlichen Zitaten
-            params, prompt = retry_after_truncation(kind, params, prompt)
-            c = chat.complete(system, [ChatMessage("user", prompt)], params)
+            retry, prompt = retry_after_truncation(kind, params, prompt, max(16000, params.max_tokens))
+            if kind == "length" and retry.max_tokens <= params.max_tokens:  # gleicher Platz brächte nichts
+                raise ResearchError(self._truncated(c.text), "ai_truncated")
+            c = chat.complete(system, [ChatMessage("user", prompt)], retry)
             if truncation(c.stop_reason) == "length":
-                raise ResearchError(f"{self.vendor}: Antwort abgeschnitten – kleinere Stapel versuchen.", "ai_truncated")
+                raise ResearchError(self._truncated(c.text), "ai_truncated")
         try:
             return parse_json(c.text)
         except ValueError:
@@ -343,13 +353,20 @@ def pdf_first_pages(data: bytes, pages: int = 3) -> str:
             pass
 
 def sync_prices(llm) -> None:
-    """Preise aus Einstellungen → Sprachmodelle für die Kostenrichtwerte der Recherche (USD je 1 Mio. Token, wie
-    in Zotivity ohne Rabatt für Token aus dem Cache). Andere Währungen bleiben aussen vor – die Recherche zeigt USD."""
+    """Preise für die Kostenrichtwerte der Recherche (USD je 1 Mio. Token): aus den Modell-Infos, darüber die unter
+    Einstellungen → Sprachmodelle selbst eingetragenen. Ohne eigenen Cache-Preis zählt gelesener Cache zum
+    Eingabepreis. Andere Währungen bleiben aussen vor – die Recherche zeigt USD."""
+    for key, facts in model_info.data()["models"].items():
+        provider, model = key.split("/", 1)
+        price = pricing.price_for(None, provider, model)
+        if price and facts.get("kind") != "embedding":
+            research_ai.PRICES[model] = (price.input, price.output,
+                                         price.cache_read if price.cache_read is not None else price.input)
     if (llm.price_currency or "USD").upper() != "USD":
         return
     for model, price in (llm.prices or {}).items():
-        if isinstance(price, (list, tuple)) and len(price) == 2 and all(isinstance(p, (int, float)) for p in price):
-            research_ai.PRICES[model] = (float(price[0]), float(price[1]), float(price[0]))
+        if isinstance(price, (list, tuple)) and len(price) in (2, 3) and all(isinstance(p, (int, float)) for p in price):
+            research_ai.PRICES[model] = (float(price[0]), float(price[1]), float(price[2] if len(price) == 3 else price[0]))
 
 
 # ------------------------------------------------------------------------------------------------ Aufbau

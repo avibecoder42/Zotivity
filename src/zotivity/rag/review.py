@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
 
+from zotivity import model_info, pricing, usage_log
 from zotivity.engine import Engine
 from zotivity.extract.chunker import estimate_tokens
 from zotivity.i18n import tr
@@ -181,6 +182,23 @@ def missing_sections(state: dict) -> list[int]:
     planned = (state.get("outline") or {}).get("sections") or []
     written = state.get("sections") or []
     return [i for i in range(len(planned)) if i >= len(written) or not has_text(written[i])]
+
+
+# Am Ausgabelimit mit weniger sichtbarem Text als das: Das Denken hat das Limit aufgebraucht
+THINKING_ONLY_CHARS = 200
+
+
+def missing_reasons(state: dict, index: int) -> list[str]:
+    """Warum ein Abschnitt ohne Text ist, soweit bekannt: „stopped:length“ (Ausgabelimit) und „thinking“ (dabei hat das
+    Denken das Limit aufgebraucht – ohne Text am Limit heisst genau das)."""
+    written = state.get("sections") or []
+    sec = written[index] if index < len(written) else None
+    if not sec or not sec.get("stopped"):
+        return []
+    reasons = [f"stopped:{sec['stopped']}"]
+    if sec.get("thinking") or (sec["stopped"] == "length" and not has_text(sec)):
+        reasons.append("thinking")
+    return reasons
 
 
 _HEADING_LINE = re.compile(r"^(\s*#{1,6})[ \t]+.*$", re.M)
@@ -1398,8 +1416,9 @@ class ReviewService:
             toks = sum(estimate_tokens(r["text"]) for r in self.store.document_chunks(d["lib"], d["item_key"])
                        if r["kind"] == "text")
             total += min(toks, rcfg.fulltext_token_limit) + 1500
-        main = rcfg.sheet_model == "main"
+        main = rcfg.sheet_model == "main" or not llm.helper_model
         model = llm.model if main else llm.helper_model
+        provider = llm.provider if main else (llm.helper_provider or llm.provider)
         effort = llm.effort if main else llm.helper_effort
         out_lo, out_hi = (missing * SHEET_OUTPUT_TOKENS[0], missing * SHEET_OUTPUT_TOKENS[1])
         f_lo, f_hi = THINKING_FACTOR.get(effort, (0.0, 2.0))
@@ -1407,11 +1426,13 @@ class ReviewService:
         result = {"documents": len(docs), "missing_sheets": missing, "input_tokens": total,
                   "output_tokens": [out_lo, out_hi], "thinking_tokens": [think_lo, think_hi],
                   "model": model, "effort": effort, "currency": llm.price_currency, "cost": None}
-        price = llm.prices.get(model)
-        if price and len(price) == 2:
-            p_in, p_out = price
-            result["cost"] = [round(total / 1e6 * p_in + (out_lo + think_lo) / 1e6 * p_out, 2),
-                              round(total / 1e6 * p_in + (out_hi + think_hi) / 1e6 * p_out, 2)]
+        # Preis: selbst eingetragen, sonst aus den Modell-Infos (Schätzung; je Blatt ein Aufruf, ohne Cache)
+        price = pricing.price_for(llm, provider, model)
+        if price:
+            result["currency"], result["price_source"] = price.currency, price.source
+            per = max(1, missing)
+            result["cost"] = [round(per * pricing.cost(price, total // per, (out_lo + think_lo) // per), 2),
+                              round(per * pricing.cost(price, total // per, (out_hi + think_hi) // per), 2)]
         return result
 
     def extract(self, job: Job, review_id: int) -> dict:
@@ -1548,16 +1569,23 @@ class ReviewService:
             focus=sec.get("focus", ""), words=words, low=round(0.8 * words), budget=budget,
             keys=", ".join(sec.get("keys", [])) or "alle passenden",
         )
-        params = GenParams(max_tokens=max(4000, min(llm_cfg.max_output_tokens, words * 4 + 4000)),
+        # Platz: der Text (Wörter × 4 + 4000) plus das Denken, das dieses Modell bei dieser Denktiefe zuletzt brauchte
+        # (Protokoll der Aufrufe) – das Denken zählt bei allen Anbietern zum Limit. Höchstens das Limit (Experten:
+        # eingetragene Zahl oder «Automatisch» = Grenze des Modells, höchstens 64 000).
+        limit = model_info.output_limit(llm_cfg, model.provider, model.model)
+        thinking = usage_log.learned_thinking(model.provider, model.model, effort, "Forschungsstand") or 0
+        params = GenParams(max_tokens=max(min(4000, limit), min(limit, words * 4 + 4000 + thinking)),
                            temperature=llm_cfg.temperature, effort=effort)
         c = model.complete(system, [ChatMessage("user", prompt)], params)
         text, stopped = c.text.strip(), truncation(c.stop_reason)
-        if stopped:
+        if stopped == "length" and params.max_tokens >= limit:
+            log.warning("Abschnitt „%s“ am Limit (%d Token) abgebrochen – mehr Platz erlaubt das Limit nicht",
+                        sec.get("heading", ""), limit)
+        elif stopped:
             log.warning("Abschnitt „%s“ abgebrochen (%s) – zweiter Versuch", sec.get("heading", ""), c.stop_reason)
-            cap = max(llm_cfg.max_output_tokens, params.max_tokens * 2)
-            params2, prompt2 = retry_after_truncation(stopped, params, prompt, cap)
-            if stopped == "length":  # ein einzelner Abschnitt: gleich mit dem eingestellten Maximum
-                params2 = replace(params2, max_tokens=cap)
+            params2, prompt2 = retry_after_truncation(stopped, params, prompt, limit)
+            if stopped == "length":  # ein einzelner Abschnitt: gleich mit dem ganzen Limit
+                params2 = replace(params2, max_tokens=limit)
             c2 = model.complete(system, [ChatMessage("user", prompt2)], params2)
             stopped2 = truncation(c2.stop_reason)
             if not stopped2 or len(c2.text.strip()) > len(text):
@@ -1569,6 +1597,8 @@ class ReviewService:
         out = {"heading": sec.get("heading", ""), "text": text}
         if stopped:
             out["stopped"] = stopped
+            if stopped == "length" and len(text) < THINKING_ONLY_CHARS:
+                out["thinking"] = True  # kaum Text: Das Denken hat das Limit aufgebraucht
         return out
 
     def _finish_writing(self, job: Job, review_id: int, state: dict, meta: dict, words: int) -> dict:
@@ -1587,6 +1617,13 @@ class ReviewService:
                f"{len(check['unverified_quotes'])} ungeprüfte Zitate")
         if check["incomplete_sections"]:
             msg += f"; {len(check['incomplete_sections'])} unvollständige Abschnitte"
+        missing = check.get("missing_sections") or []
+        if missing:
+            n = len(missing)
+            msg += f"; {n} Abschnitt fehlt" if n == 1 else f"; {n} Abschnitte fehlen"
+            if any("thinking" in (x.get("reasons") or []) for x in missing):
+                msg += (" (das Denken hat das Ausgabelimit aufgebraucht: «Max. Output-Token» auf «Automatisch» stellen "
+                        "oder erhöhen, oder die Denktiefe senken)")
         job.update(phase="Fertig", message=msg)
         return check
 
@@ -1663,14 +1700,15 @@ class ReviewService:
             sec, limit = sections[i], int(planned[i])
             job.update(message=f"Abschnitt: {sec.get('heading', '')}")
             old = sec["text"]
-            params = GenParams(max_tokens=max(4000, min(llm_cfg.max_output_tokens, limit * 4 + 4000)),
+            room = model_info.output_limit(llm_cfg, model.provider, model.model)
+            thinking = usage_log.learned_thinking(model.provider, model.model, effort, "Forschungsstand") or 0
+            params = GenParams(max_tokens=max(min(4000, room), min(room, limit * 4 + 4000 + thinking)),
                                temperature=llm_cfg.temperature, effort=effort)
             prompt = SHORTEN_PROMPT.format(words=count_words(old), limit=limit, text=old)
             c = model.complete(SHORTEN_SYSTEM, [ChatMessage("user", prompt)], params)
             stopped = truncation(c.stop_reason)
-            if stopped:
-                cap = max(llm_cfg.max_output_tokens, params.max_tokens * 2)
-                params2, prompt2 = retry_after_truncation(stopped, params, prompt, cap)
+            if stopped and not (stopped == "length" and params.max_tokens >= room):
+                params2, prompt2 = retry_after_truncation(stopped, params, prompt, room)
                 c = model.complete(SHORTEN_SYSTEM, [ChatMessage("user", prompt2)], params2)
                 stopped = truncation(c.stop_reason)
             text = c.text.strip()
@@ -1808,7 +1846,9 @@ class ReviewService:
             "unverified_quotes": unverified,
             "incomplete_sections": incomplete,
             # in der Gliederung, aber noch ohne Text (Schreiben abgebrochen oder Abschnitt später ergänzt)
-            "missing_sections": [{"index": i, "heading": outline_secs[i].get("heading", "")}
+            # Grund, falls bekannt: beim Längenlimit abgebrochen, das Denken hat das Limit aufgebraucht („thinking“)
+            "missing_sections": [{"index": i, "heading": outline_secs[i].get("heading", ""),
+                                  "reasons": missing_reasons(state, i)}
                                  for i in missing_sections(state)] if state.get("sections") else [],
             "checked_at": time.time(),
         }

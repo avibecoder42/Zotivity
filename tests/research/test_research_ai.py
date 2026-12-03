@@ -360,7 +360,7 @@ def test_claude_request_shape_and_usage():
     assert chat.label == "Anthropic Claude (claude-opus-5-5)" and chat.key_source == "Zotivity (Schlüsselspeicher)"
     assert chat.complete_json("SYSTEM", "PROMPT", {"type": "object"}) == {"items": [{"id": 1}]}
     k = client.kwargs
-    assert k["model"] == "claude-opus-5-5" and k["max_tokens"] == 16000
+    assert k["model"] == "claude-opus-5-5" and k["max_tokens"] == 64000  # «Automatisch»: Grenze von Opus 5.5 (128 000), höchstens 64 000
     assert k["betas"] == [FALLBACK_BETA] and k["fallbacks"] == "default"
     assert k["output_config"] == {"effort": "low", "format": {"type": "json_schema", "schema": {"type": "object"}}}
     assert k["system"] == "SYSTEM" and k["cache_control"] == {"type": "ephemeral"}
@@ -380,8 +380,10 @@ def test_claude_bad_responses(resp, kind):
     with pytest.raises(ResearchError) as e:
         claude(client).complete_json("S", "P")
     assert e.value.kind == kind
-    if kind != "ai_refusal":  # abgeschnitten: einmal mit mehr Platz; kein JSON: einmal mit Korrekturhinweis
+    if kind == "ai_format":  # kein JSON: einmal mit Korrekturhinweis
         assert len(client.calls) == 2
+    elif kind == "ai_truncated":  # schon beim Output-Limit abgeschnitten: ein zweiter Versuch brächte nichts
+        assert len(client.calls) == 1
 
 
 def _err(cls, status):

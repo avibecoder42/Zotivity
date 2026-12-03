@@ -37,7 +37,7 @@ class Job:
         self.result: Any = None
         self.started_at = time.time()
         self.finished_at: float | None = None
-        self.meter = UsageMeter()
+        self.meter = UsageMeter(task=title)
         self.counters: dict[str, Any] = {}
         self.log: deque[str] = deque(maxlen=200)
         self._cancel = threading.Event()

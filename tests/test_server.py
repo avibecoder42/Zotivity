@@ -67,8 +67,8 @@ def test_llm_choice_healed_on_start(zengine):
     zengine.settings_store.update({"llm": {"provider": "anthropic", "helper_provider": "anthropic"}})
     create_app(zengine)
     llm = zengine.settings.llm
-    assert (llm.provider, llm.model) == ("gemini", "gemini-pro-latest")
-    assert (llm.helper_provider, llm.helper_model) == ("gemini", "gemini-flash-latest")
+    assert (llm.provider, llm.model) == ("gemini", "gemini-4-hydrogen")
+    assert (llm.helper_provider, llm.helper_model) == ("gemini", "gemini-3.8-flash")
 
 
 def test_update_check_and_defaults(client, tmp_path, monkeypatch):
@@ -257,8 +257,8 @@ def test_setup_and_provider_switch(client):
     assert steps["zotero"]["done"] and steps["corpus"]["done"] and steps["index"]["done"]
     assert not steps["llm"]["done"] and "Anthropic" in steps["llm"]["detail"]
     r = client.put("/api/keys/gemini", json={"key": "AIza-test-1234"}, headers=H).json()
-    assert r["switched"] == {"provider": "Google Gemini", "model": "gemini-pro-latest",
-                             "helper_model": "gemini-flash-latest"}
+    assert r["switched"] == {"provider": "Google Gemini", "model": "gemini-4-hydrogen",
+                             "helper_model": "gemini-3.8-flash"}
     llm = client.get("/api/settings").json()["llm"]
     assert (llm["provider"], llm["helper_provider"]) == ("gemini", "gemini")
     # Weiterer Schlüssel ändert die funktionierende Auswahl nicht
@@ -311,7 +311,7 @@ def test_research_errors_follow_the_interface_language(client):
 
 def test_provider_models_without_key_use_catalog(client):
     r = client.get("/api/providers/gemini/models").json()
-    assert r["loaded"] is False and r["models"][0] == "gemini-pro-latest" and r["default_main"] == "gemini-pro-latest"
+    assert r["loaded"] is False and r["models"][0] == "gemini-pro-latest" and r["default_main"] == "gemini-4-hydrogen"
 
 
 def test_plugin_package(client):
@@ -323,3 +323,26 @@ def test_plugin_package(client):
     assert manifest["applications"]["zotero"]["id"] == "zotivity@zotivity.local"
     assert manifest["applications"]["zotero"]["update_url"].startswith("https:")
     assert "content/icon.svg" in names
+
+
+def test_costs_and_model_info_endpoints(client):
+    from zotivity import usage_log
+
+    assert usage_log.enabled()  # der Dienst schaltet das Protokoll ein
+    usage_log.record("anthropic", "claude-sonnet-5-5", task="Fragen", input_tokens=1_000_000, output_tokens=100_000)
+    st = client.get("/api/status").json()
+    assert st["costs"]["cost"]["USD"] == pytest.approx(3.0) and st["costs"]["models"][0]["model"] == "claude-sonnet-5-5"
+    u = client.get("/api/usage").json()
+    assert u["enabled"] and u["periods"]["session"]["cost"]["USD"] == pytest.approx(3.0)
+    u = client.put("/api/usage/since", json={"since": "now"}, headers=H).json()
+    assert u["since"] and u["periods"]["total"]["requests"] == 0
+    assert client.put("/api/usage/since", json={"since": None}, headers=H).json()["periods"]["total"]["requests"] == 1
+    mi = client.get("/api/model-info").json()
+    assert mi["status"]["origin"] == "eingebaut" and mi["auto_cap"] == 64000 and mi["recommendations"]["items"]
+    f = client.get("/api/model-info/model", params={"provider": "anthropic", "model": "claude-haiku-5-5"}).json()
+    assert f["auto"] == 64000 and f["price"]["source"] == "modell-infos" and f["recommended"][0]["role"] == "helper"
+    client.put("/api/settings", json={"llm": {"prices": {"claude-haiku-5-5": [1.0, 2.0, 0.1]}}}, headers=H)
+    f = client.get("/api/model-info/model", params={"provider": "anthropic", "model": "claude-haiku-5-5"}).json()
+    assert f["price"]["source"] == "eigene" and f["info_price"]["input"] == 0.1 and f["deprecated"] is None
+    r = client.post("/api/model-info/refresh", headers=H).json()  # Quelle fehlt im Test: bisherige Fassung bleibt
+    assert r["error"] and r["origin"] == "eingebaut"

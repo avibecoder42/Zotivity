@@ -93,8 +93,8 @@ def test_write_retries_and_reports_incomplete_sections(zengine):
     assert "stopped" not in secs[0] and secs[0]["text"].endswith("[@A, S. 2].")
     assert secs[1]["stopped"] == "length"
     befunde = [c for c in model.calls if "Abschnitt „Befunde“" in c[0]]
-    # zweiter Versuch mit mehr Platz: das eingestellte Maximum (mindestens doppelt so viel)
-    assert [c[1].max_tokens for c in befunde] == [4400, max(8800, zengine.settings.llm.max_output_tokens)]
+    # zweiter Versuch mit mehr Platz: das Output-Limit (Automatisch, Modell unbekannt: 16000)
+    assert [c[1].max_tokens for c in befunde] == [4400, 16000]
     check = svc.get(rid)["state"]["check"]
     assert [(x["index"], x["reasons"]) for x in check["incomplete_sections"]] == [
         (1, ["stopped:length", "sentence", "short"])]
