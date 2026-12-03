@@ -118,6 +118,40 @@ def test_many_removed_models_are_an_anomaly(tmp_path, monkeypatch):
     assert out["anomaly"] == "true" and "30 von 35 abgeglichenen Modellen" in report
 
 
+def test_hand_prices_only_hint_on_real_contradictions(tmp_path, monkeypatch):
+    """Erster echter Lauf (03.12.2026): sechs Hinweise ohne Widerspruch – Preisstufe nur bei uns, Ausgabe 0 statt keine,
+    Cache-Preis nur bei LiteLLM. Jetzt: kein Hinweis, der fehlende Cache-Preis wird ergänzt."""
+    data = litellm(**{
+        "claude-tiered": {"litellm_provider": "anthropic", "mode": "chat", "input_cost_per_token": 1e-7,
+                          "output_cost_per_token": 5e-7, "cache_read_input_token_cost": 1e-8},
+        "gemini/gemini-nocache": {"litellm_provider": "gemini", "mode": "chat", "input_cost_per_token": 7.5e-7,
+                                  "output_cost_per_token": 3.75e-6, "cache_read_input_token_cost": 7.5e-8},
+        "text-embedding-hand": {"litellm_provider": "openai", "mode": "embedding", "input_cost_per_token": 2e-8,
+                                "output_cost_per_token": 0},
+    })
+    info = info_file(tmp_path, models={
+        "anthropic/claude-handmade": {"source": "manual", "prices": [{"input": 4.0, "output": 20.0}]},
+        "anthropic/claude-tiered": {"source": "manual", "prices": [
+            {"input": 0.1, "output": 0.5, "cache_read": 0.01, "above": {"tokens": 100000, "input": 0.5, "output": 2.5}}]},
+        "gemini/gemini-nocache": {"source": "manual", "prices": [{"input": 0.75, "output": 3.75}]},
+        "openai/text-embedding-hand": {"source": "manual", "kind": "embedding", "prices": [{"input": 0.02}]}})
+    out, report, hints = run(tmp_path, data, "2026-12-07", info, monkeypatch)
+    for quiet in ("claude-tiered", "gemini-nocache", "text-embedding-hand"):
+        assert quiet not in hints
+    assert "LiteLLM nennt 5/25 statt 4/20 USD" in hints  # echter Widerspruch bleibt
+    assert "gemini/gemini-nocache: cache_read = 0.075" in report
+    d = json.loads(info.read_text(encoding="utf-8"))
+    model_info.validate(d)
+    assert d["models"]["gemini/gemini-nocache"]["prices"] == [{"input": 0.75, "output": 3.75, "cache_read": 0.075}]
+    assert d["models"]["anthropic/claude-tiered"]["prices"][0]["above"]["tokens"] == 100000
+
+    # Stufe bei beiden, aber verschieden → Hinweis mit der Stufe im Text
+    data["claude-tiered"]["input_cost_per_token_above_100k_tokens"] = 6e-7
+    data["claude-tiered"]["output_cost_per_token_above_100k_tokens"] = 2.5e-6
+    _, _, hints = run(tmp_path, data, "2026-12-14", info, monkeypatch)
+    assert "ab 100k Token 0.6/2.5 statt 0.1/0.5 (Cache 0.01), ab 100k Token 0.5/2.5 USD" in hints
+
+
 def test_seen_hints_are_not_repeated(tmp_path, monkeypatch):
     info = info_file(tmp_path)
     fresh = sync.convert_all(litellm())

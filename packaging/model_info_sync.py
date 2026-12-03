@@ -171,11 +171,33 @@ def _same(a: dict, b: dict) -> bool:
     return True
 
 
+def _differs(mine: dict, theirs: dict) -> bool:
+    """Widerspricht LiteLLM dem von Hand gepflegten Preis? Zählt nur, was beide nennen: Fehlt bei LiteLLM die
+    Preisstufe oder bei uns der Cache-Preis, ist das kein Widerspruch. Keine Ausgabe = 0 (Einbettungen)."""
+    for k in ("input", "output", "cache_read"):
+        a, b = mine.get(k), theirs.get(k)
+        if k == "output":
+            a, b = a or 0, b or 0
+        elif a is None or b is None:
+            continue
+        if abs(float(a) - float(b)) > 1e-9:
+            return True
+    ta, tb = mine.get("above"), theirs.get("above")
+    return bool(ta and tb and not _same(ta, tb))
+
+
+def _with_cache(p: dict, cache: float) -> dict:
+    head = {k: p[k] for k in ("input", "output") if k in p}
+    return {**head, "cache_read": cache, **{k: v for k, v in p.items() if k not in head}}
+
+
 def _fmt(p: dict | None) -> str:
     if not p:
         return "–"
     s = f"{p.get('input', 0):g}/{p.get('output', 0):g}"
-    return s + (f" (Cache {p['cache_read']:g})" if p.get("cache_read") is not None else "")
+    s += f" (Cache {p['cache_read']:g})" if p.get("cache_read") is not None else ""
+    t = p.get("above")
+    return s + (f", ab {t['tokens'] // 1000}k Token {t.get('input', 0):g}/{t.get('output', 0):g}" if t else "")
 
 
 class Report:
@@ -221,8 +243,11 @@ def merge(old: dict, fresh: dict[str, dict], today: date) -> tuple[dict, Report]
                         new[k] = f[k]
                         rep.filled.append(f"{key}: {k} = {f[k]}")
                 mine, theirs = _current(m.get("prices") or [], today), (f.get("prices") or [None])[0]
-                if mine and theirs and not _same(mine, theirs):
+                if mine and theirs and _differs(mine, theirs):
                     rep.hints.append(f"`{key}` (von Hand gepflegt): LiteLLM nennt {_fmt(theirs)} statt {_fmt(mine)} USD.")
+                elif mine and theirs and mine.get("cache_read") is None and theirs.get("cache_read") is not None:
+                    new["prices"] = [_with_cache(p, theirs["cache_read"]) if p is mine else p for p in m["prices"]]
+                    rep.filled.append(f"{key}: cache_read = {theirs['cache_read']:g}")
                 if f.get("deprecated") and f["deprecated"] != m.get("deprecated"):
                     rep.hints.append(f"`{key}` (von Hand gepflegt): LiteLLM nennt als Abschaltdatum {f['deprecated']}.")
             models[key] = new
@@ -318,7 +343,7 @@ def report_text(rep: Report, today: date, first_run: bool) -> str:
         lines += [f"- {a}" for a in rep.anomalies]
         lines += ["", "Prüfen und, wenn alles stimmt, den Zweig `model-info-review` in `main` übernehmen."]
     for title, items in (("Entfernt", rep.removed), ("Preise geändert", [f"{k}: {_fmt(a)} → {_fmt(b)}" for k, (a, b) in rep.price_changes.items()]),
-                         ("Grenzen ergänzt (von Hand gepflegte Einträge)", rep.filled)):
+                         ("Ergänzt (von Hand gepflegte Einträge: Grenzen, Cache-Preis)", rep.filled)):
         if items:
             lines += ["", f"{title}:", ""] + [f"- {x}" for x in items[:200]]
     return "\n".join(lines) + "\n"
