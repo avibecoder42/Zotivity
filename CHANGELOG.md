@@ -22,6 +22,11 @@ All notable changes, newest first.
 - **Date and time of creation** for chats and literature reviews in the lists (tooltip: last change), the time of
   each question in the chat, and "Literature review created on" in the search-method appendix; Word exports carry the
   creation date in the document properties.
+- **Ask about selected items: notice when items have no full text in the index.** Above the input field Zotivity
+  lists the selected items it only knows by title and abstract, with the reason (not indexed yet, PDF without readable
+  text, no PDF in Zotero). "Index now" reads exactly these items (asking for a corpus first if they are in none) and
+  rereads PDFs that failed before; "Find full text" searches for items without a PDF. An answer that had only the
+  abstract for some items says so.
 
 ### Changed
 - **Literature review: words are counted as in the document** – with citations written out ("(Müller et al. 2020,
@@ -30,9 +35,12 @@ All notable changes, newest first.
   limit in its own words, converted with the ratio measured in the sections already written.
 
 ### Fixed
+- **Abstracts of items without a PDF were mostly not searchable.** Writing one item's abstract replaced the abstracts of
+  all other items in the same library, so usually only the last one remained. The next indexing run of a corpus
+  restores the abstracts of its items and embeds them once (this can take a while with many items).
 - **"Index selected items" in Zotero started a run over all corpora** (e.g. 187 texts for one selected item). It now
-  indexes exactly the selected items. The Zotero plugin 1.3.6 sends the items in one request; the setup marks older
-  plugins as outdated.
+  indexes exactly the selected items and rereads their PDFs that could not be read before. The Zotero plugin 1.3.6
+  sends the items in one request; the setup marks older plugins as outdated.
 
 ## 1.3.5 – 2026-12-03
 

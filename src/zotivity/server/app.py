@@ -1138,6 +1138,17 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         """„Volltexte suchen“ für die Texte des Korpus ohne PDF (Hintergrundauftrag). again: erfolglos versuchte
         nochmals. Braucht Zotero auf diesem Computer mit Schreibfreigabe (DOI eintragen, PDFs anhängen)."""
         _corpus(cid)
+        return start_fulltext_find(cid, bool(body.get("again")), None)
+
+    @app.post("/api/fulltext/find-items")
+    def items_find_fulltexts(body: dict = Body(...)):
+        """„Volltexte suchen“ für einzelne Einträge (unter Fragen ausgewählte ohne PDF); nochmals auch erfolglos versuchte."""
+        pairs = [tuple(str(r).split(":", 1)) for r in body.get("items") or [] if ":" in str(r)]
+        if not pairs:
+            raise HTTPException(400, "Keine Einträge gewählt.")
+        return start_fulltext_find(None, True, pairs)
+
+    def start_fulltext_find(cid: int | None, again: bool, pairs: list | None):
         if engine.jobs.running("index"):
             raise HTTPException(409, "Während einer Indexierung nicht möglich – danach erneut versuchen.")
         try:
@@ -1150,7 +1161,7 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         port = ZoteroClientPort(lambda: engine.zotero())
         return job_or_409("fulltext", "Volltexte suchen",
                           lambda job: fulltexts_mod.find(engine, indexer, port, research.finder(), job, cid,
-                                                         again=bool(body.get("again"))),
+                                                         again=again, items=pairs),
                           group="fulltext")
 
     # -- Volltexte selbst holen: Seite im Browser öffnen, Download-Ordner beobachten (nur mit Bewilligung) ------------
@@ -1812,9 +1823,9 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
     # -- Warteschlange der Indexierläufe -----------------------------------------------------------
     def submit_index(title: str, params: dict) -> dict:
         """Indexierlauf starten – läuft schon einer, kommt er in die Warteschlange (Antwort mit "queued")."""
-        kind = ("embed" if params.get("embed_only") else "retry" if params.get("retry_errors")
-                else "full_sync" if params.get("full_sync") else "collections" if params.get("collections")
-                else "items" if params.get("items") else "index")
+        kind = ("embed" if params.get("embed_only") else "collections" if params.get("collections")
+                else "items" if params.get("items") else "retry" if params.get("retry_errors")
+                else "full_sync" if params.get("full_sync") else "index")
         info = {"key": json.dumps(params, sort_keys=True, default=str), "kind": kind,
                 "corpus_id": params.get("corpus_id"), "collections": len(params.get("collections") or []),
                 "items": len(params.get("items") or [])}
@@ -2542,23 +2553,44 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         items = list(dict.fromkeys(str(k) if ":" in str(k) else f"{lib}:{k}" for k in body.get("items") or []))
         if not items:
             raise HTTPException(400, "Keine Einträge gewählt.")
-        where = item_corpora(items, body.get("item_collections") if isinstance(body.get("item_collections"), dict) else None)
-        known = [r for r in items if where[r]]
-        orphans = [r for r in items if not where[r]]
-        out: dict = {"corpora": sorted({c["name"] for r in known for c in where[r]}, key=str.casefold),
-                     "known": len(known), "orphans": len(orphans)}
-        if known:
-            out.update(index_run({"sync": True, "items": known}))
+        known, orphans, names = split_items(items, body)
+        out: dict = {"corpora": names, "known": len(known), "orphans": len(orphans)}
+        if known:  # ausdrücklich gewählt: auch früher nicht lesbare Dateien nochmals lesen
+            out.update(index_run({"sync": True, "items": known, "retry_errors": True}))
         if orphans:
-            titles = body.get("titles") if isinstance(body.get("titles"), dict) else {}
-            aid = f"{int(time.time() * 1000):x}"
-            assign_requests[aid] = {"items": orphans, "titles": {r: str(titles[r])[:300] for r in orphans if titles.get(r)},
-                                    "created": time.time()}
-            for old in sorted(assign_requests, key=lambda k: assign_requests[k]["created"])[:-20]:
-                assign_requests.pop(old, None)
+            aid = assign_request(orphans, body)
             shown = bool(on_open_ui({"assign": aid})) if on_open_ui is not None else False
             out.update({"needs_corpus": True, "assign": aid, "shown": shown})
         return out
+
+    @app.post("/api/index/items/prepare")
+    def index_items_prepare(body: dict = Body(...)):
+        """Fragen → ausgewählte Einträge ohne gelesenen Text → „Jetzt indexieren“: welche schon in einem Korpus sind
+        (die Oberfläche startet den Lauf selbst, mit ihren Rückfragen) und für welche zuerst ein Korpus zu wählen ist
+        (Rückfrage wie aus Zotero)."""
+        items = list(dict.fromkeys(str(k) for k in body.get("items") or [] if ":" in str(k)))
+        if not items:
+            raise HTTPException(400, "Keine Einträge gewählt.")
+        known, orphans, _ = split_items(items, body)
+        return {"known": known, "assign": assign_request(orphans, body) if orphans else None}
+
+    def split_items(items: list[str], body: dict) -> tuple[list[str], list[str], list[str]]:
+        """Einträge in einem Korpus, Einträge ohne Korpus und die Namen der Korpora."""
+        where = item_corpora(items, body.get("item_collections") if isinstance(body.get("item_collections"), dict) else None)
+        known = [r for r in items if where[r]]
+        return known, [r for r in items if not where[r]], sorted({c["name"] for r in known for c in where[r]}, key=str.casefold)
+
+    def assign_request(orphans: list[str], body: dict) -> str:
+        """Rückfrage „In welchen Korpus?“ für Einträge ohne Korpus merken (die letzten 20)."""
+        titles = body.get("titles") if isinstance(body.get("titles"), dict) else {}
+        aid = f"{int(time.time() * 1000):x}"
+        while aid in assign_requests:
+            aid = f"{int(aid, 16) + 1:x}"
+        assign_requests[aid] = {"items": orphans, "titles": {r: str(titles[r])[:300] for r in orphans if titles.get(r)},
+                                "created": time.time()}
+        for old in sorted(assign_requests, key=lambda k: assign_requests[k]["created"])[:-20]:
+            assign_requests.pop(old, None)
+        return aid
 
     @app.get("/api/plugin/assign/{aid}")
     def plugin_assign(aid: str):

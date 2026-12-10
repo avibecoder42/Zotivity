@@ -1,7 +1,7 @@
 // Fragen an die Korpora des Projekts: Antwort mit anklickbaren Belegen, Textstellen eingeklappt darunter.
 // Mehrere Korpora gleichzeitig wählbar; Antworten und Textstellen lassen sich kopieren und exportieren.
 import { h } from '../core/vdom.js';
-import { state, update, ui, toast, confirmDialog, providerLabel, loadStatus, loadProjects, loadPresets, loadSettings, project, projectCorpora, run, watchJob } from '../core/store.js';
+import { state, update, ui, toast, confirmDialog, providerLabel, loadStatus, loadProjects, loadPresets, loadSettings, project, projectCorpora, run, watchJob, submitIndexRun } from '../core/store.js';
 import * as api from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
@@ -11,6 +11,7 @@ import { fmtInt, fmtNum, fmtDateTime, createdTip, nTexts, nTextsDat, nIndexed } 
 import { navigate, viewHeader, openSourcePopover } from './shell.js';
 import { exportMenu, copyTarget } from './exports.js';
 import { coverageNotice } from './embedmodels.js';
+import { assignDialog } from './assign.js';
 
 const examples = () => [
   t('Was schreiben meine Quellen über die Nutzung von Chatbots durch Jugendliche?'),
@@ -22,7 +23,7 @@ function st() {
   // corpora: gewählte Korpora des Projekts (leer = alle); scope: Aufruf aus Zotero für Sammlung/Einträge
   return ui('ask', { chatId: null, messages: [], chats: null, chatsFor: null, busy: false, corpora: [], mode: 'answer', showOptions: false,
     overrides: {}, overridesBase: null, draft: '', stick: true, controller: null, openChat: null, scope: null,
-    scopeMode: 'auto', plan: null, planKey: '', planTimer: null, qtype: 'auto', lastQtype: '' });
+    scopeMode: 'auto', plan: null, planKey: '', planTimer: null, qtype: 'auto', lastQtype: '', missingBusy: false, missingJobs: [] });
 }
 
 // Sitzungswerte der Suchoptionen gelten, bis sich die Experten-Werte oder das Preset ändern (zuletzt Eingestelltes gilt)
@@ -43,7 +44,9 @@ function ensurePlan(s) {
   if (!s.scope && !projectCorpora().length) { s.plan = null; s.planKey = ''; return; }
   const body = planBody(s);
   const llm = state.status && state.status.llm;
-  const key = JSON.stringify([body, state.settings && state.settings.retrieval, llm && llm.provider, state.catalogGen]);
+  // Laufende Aufträge im Schlüssel: Endet eine Indexierung, kommt der Plan neu (ausgewählte Einträge jetzt gelesen)
+  const busy = s.scope ? Object.values(state.jobs).filter(j => ['queued', 'running'].includes(j.status)).map(j => j.id) : [];
+  const key = JSON.stringify([body, state.settings && state.settings.retrieval, llm && llm.provider, state.catalogGen, busy]);
   if (key === s.planKey) return;
   s.planKey = key;
   clearTimeout(s.planTimer);
@@ -141,8 +144,10 @@ async function send() {
         case 'delta': msg.status = ''; msg.content += ev.text; break;
         case 'rewrite': msg.content = ev.text; break;  // ganze Texte: Belege [1, S. 64] → [n]
         case 'warning': msg.warnings.push(ev.text); break;
+        case 'without_text': msg.meta = { ...msg.meta, without_text: { n: ev.n, of: ev.of } }; break;
         case 'error': msg.status = ''; msg.errors.push({ message: ev.message, kind: ev.kind }); break;
-        case 'done': msg.status = ''; msg.meta = { model: ev.model, usage: ev.usage, basis: ev.basis, stages: ev.stages, figures_open: ev.figures_open }; msg.id = ev.message_id; break;
+        case 'done': msg.status = ''; msg.meta = { model: ev.model, usage: ev.usage, basis: ev.basis, stages: ev.stages, figures_open: ev.figures_open,
+          without_text: ev.without_text || msg.meta.without_text }; msg.id = ev.message_id; break;
         default: break;
       }
       update();
@@ -260,6 +265,7 @@ function assistantMessage(m, i) {
       h('div', { class: 'query-chips' }, m.queries.map((q, j) => h('span', { key: j }, q))),
       m.missing && h('div', { class: 'muted small' }, t('Nachrecherche: '), m.missing)) : null,
     m.status && h('div', { class: 'statusline' }, spinner(13), h('span', null, m.status)),
+    withoutTextNote(m),
     m.content && h('div', { class: 'answer-wrap' },
       h('div', { class: 'answer prose', html: markdown(m.content, { cites: true }),
         onclick: e => {
@@ -280,6 +286,18 @@ function assistantMessage(m, i) {
     m.done && (m.meta.model || (usage && usage.requests)) ? h('div', { class: 'msg-meta' },
       m.meta.model && h('span', null, icon('ai', 12), ' ', m.meta.model),
       usage && usage.requests ? h('span', null, t('{a} Input-Token · {b} Output-Token', { a: fmtInt(usage.input_tokens), b: fmtInt(usage.output_tokens) })) : null) : null);
+}
+
+// Ausgewählte Einträge ohne gelesenen Text: von ihnen hatte das Sprachmodell nur Titel und Abstract
+function withoutTextNote(m) {
+  const w = m.meta && m.meta.without_text;
+  if (!w || !w.n) return null;
+  const text = w.n === w.of
+    ? (w.n === 1 ? t('Nur Titel und Abstract: Der ausgewählte Eintrag hat keinen Volltext im Index.')
+      : t('Nur Titel und Abstract: Die {n} ausgewählten Einträge haben keinen Volltext im Index.', { n: fmtInt(w.n) }))
+    : w.n === 1 ? t('1 der {of} ausgewählten Einträge hat keinen Volltext im Index – bei ihm stützt sich die Antwort nur auf Titel und Abstract.', { of: fmtInt(w.of) })
+      : t('{n} der {of} ausgewählten Einträge haben keinen Volltext im Index – bei ihnen stützt sich die Antwort nur auf Titel und Abstract.', { n: fmtInt(w.n), of: fmtInt(w.of) });
+  return notice('warning', text);
 }
 
 // Grundlage einer Antwort: wie viel Text das Sprachmodell hatte
@@ -423,6 +441,90 @@ function planLine() {
       h('button', { type: 'button', class: 'link-btn', onclick: () => { s.overrides = {}; update(); } }, t('Zurücksetzen'))) : null));
 }
 
+// Fragen zu ausgewählten Einträgen (aus Zotero): Hinweis vor dem Senden, wenn welche keinen gelesenen Text im Index
+// haben – sonst kennt Zotivity von ihnen nur Titel und Abstract. „Jetzt indexieren“ liest genau diese Einträge (ohne
+// Korpus: zuerst die Rückfrage, wohin sie gehören); ohne PDF in Zotero: „Volltext suchen“.
+const MISSING_SHOWN = 5;
+const missingState = () => ({ pending: t('noch nicht indexiert'), unknown: t('noch nicht indexiert'),
+  unreadable: t('PDF ohne lesbaren Text oder Fehler beim Lesen'), none: t('keine PDF in Zotero') });
+
+function missingNotice() {
+  const s = st();
+  const p = s.plan;
+  const list = (p && p.without_text) || [];
+  if (!s.scope || !list.length) return null;
+  const n = list.length;
+  const of = p.selected || n;
+  const head = n === of
+    ? (n === 1 ? t('Dieser Eintrag hat keinen Volltext im Index – Zotivity kennt von ihm nur Titel und Abstract.')
+      : t('Die {n} ausgewählten Einträge haben keinen Volltext im Index – Zotivity kennt von ihnen nur Titel und Abstract.', { n: fmtInt(n) }))
+    : n === 1 ? t('1 der {of} ausgewählten Einträge hat keinen Volltext im Index – von ihm kennt Zotivity nur Titel und Abstract.', { of: fmtInt(of) })
+      : t('{n} der {of} ausgewählten Einträge haben keinen Volltext im Index – von ihnen kennt Zotivity nur Titel und Abstract.', { n: fmtInt(n), of: fmtInt(of) });
+  const toIndex = list.filter(x => x.state !== 'none');
+  const noFile = list.filter(x => x.state === 'none');
+  // Läuft ein Auftrag, den dieser Hinweis gestartet hat (andere Indexierungen zählen nicht)
+  const busy = s.missingBusy || s.missingJobs.some(id => state.jobs[id] && ['queued', 'running'].includes(state.jobs[id].status));
+  const labels = missingState();
+  const rest = n - MISSING_SHOWN;
+  return h('div', { class: 'ask-missing' }, h('div', { class: 'ask-missing-inner' }, notice('warning', head, [
+    h('ul', { class: 'ask-missing-list' }, list.slice(0, MISSING_SHOWN).map(x => h('li', { key: x.ref }, h('span', null, x.label), ' · ',
+      h('span', { class: 'muted' }, labels[x.state] || labels.unknown))),
+      rest > 0 ? h('li', { class: 'muted' }, t('und {n} weitere', { n: fmtInt(rest) })) : null),
+    busy ? h('div', { class: 'muted small ask-missing-busy' }, spinner(12), ' ', t('Läuft – sobald die Texte gelesen sind, verschwindet dieser Hinweis.'))
+      : h('div', { class: 'notice-actions' },
+        toIndex.length ? btn(t('Jetzt indexieren'), { size: 'sm', kind: 'primary', icon: 'refresh',
+          title: noFile.length ? t('Liest die Einträge mit Datei; die ohne PDF brauchen zuerst eine.') : t('Liest genau diese Einträge; gehören sie zu keinem Korpus, fragt Zotivity zuerst, wohin.'),
+          onClick: () => indexSelected(toIndex) }) : null,
+        noFile.length ? btn(t('Volltext suchen'), { size: 'sm', icon: 'search',
+          title: t('Volltexte suchen: fehlende DOI ergänzen, Zotero selbst suchen lassen (Verlage mit Hochschulzugang, VPN) und geprüfte freie Fassungen anhängen. Bezahlschranken und Bot-Schutz werden nicht umgangen. Gefundene PDFs liest der nächste Indexierlauf.'),
+          onClick: () => findSelected(noFile) }) : null)])));
+}
+
+async function indexSelected(list) {
+  const s = st();
+  s.missingBusy = true; update();
+  try {
+    const titles = Object.fromEntries(list.map(x => [x.ref, x.label]));
+    const r = await run(() => api.post('/api/index/items/prepare', { items: list.map(x => x.ref), titles }));
+    if (r.known.length) {
+      const job = await submitIndexRun('/api/index/run', { sync: true, items: r.known, retry_errors: true });
+      if (job) {
+        s.missingJobs = [...s.missingJobs.slice(-5), job.id];
+        toast(t('Wird indexiert – sobald die Texte gelesen sind, verschwindet der Hinweis über dem Eingabefeld.'), 'success', 6000);
+      }
+    }
+    if (r.assign) await assignDialog(r.assign);
+  } catch { /* Meldung kam schon */ } finally {
+    s.missingBusy = false; update();
+  }
+}
+
+// Wie unter Index → Ohne PDF: braucht die Schreibfreigabe in Zotero – fehlt sie, fragt Zotero einmal nach
+async function findSelected(list) {
+  const s = st();
+  const start = () => api.post('/api/fulltext/find-items', { items: list.map(x => x.ref) });
+  s.missingBusy = true; update();
+  try {
+    let job;
+    try {
+      job = await start();
+    } catch (e) {
+      if (e.kind !== 'zotero_auth') { toast(e.message || String(e), 'error', 8000); return; }
+      toast(t('Bitte den Schreibzugriff in Zotero bestätigen …'), 'info');
+      const r = await run(() => api.post('/api/zotero/authorize')).catch(() => null);
+      if (!r || !r.authorized) { toast(t('Schreibzugriff wurde in Zotero nicht freigegeben.'), 'warning'); return; }
+      job = await run(start).catch(() => null);
+      if (!job) return;
+    }
+    s.missingJobs = [...s.missingJobs.slice(-5), job.id];
+    const done = await watchJob(job.id, () => update());
+    // Gefundene PDFs hängen jetzt in Zotero: Der Hinweis zeigt sie danach als „noch nicht indexiert“ mit „Jetzt indexieren“
+    toast(done.message || done.phase || t('Fertig'), { done: 'success', cancelled: 'info' }[done.status] || 'error', 8000);
+  } finally {
+    s.missingBusy = false; s.planKey = ''; update();
+  }
+}
+
 function toolbar() {
   const s = st();
   const corpora = projectCorpora();
@@ -497,6 +599,7 @@ function conversation() {
     coverage && h('div', { class: 'coverage-banner' }, coverage),
     h('div', { class: 'messages', onscroll: e => { const el = e.currentTarget; s.stick = el.scrollHeight - el.scrollTop - el.clientHeight < 60; },
       ref: el => { if (s.stick) el.scrollTop = el.scrollHeight; } }, h('div', { class: 'messages-inner' }, body)),
+    missingNotice(),
     planLine(),
     composer());
 }

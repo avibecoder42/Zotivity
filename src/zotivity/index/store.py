@@ -840,10 +840,14 @@ class Store:
     def replace_chunks(self, lib: str, item_key: str, att_key: str, chunks: list[Chunk]) -> list[int]:
         """Abschnitte eines Anhangs ersetzen. Ist der Text unverändert (z. B. erneutes Lesen nur für die
         Seitenzahlen), werden nur die Seitenangaben aktualisiert – die Einbettungen bleiben erhalten.
-        Abschnitte der Abbildungen (kind „figure“) bleiben unberührt; die schreibt set_figure_chunks."""
+        Abschnitte der Abbildungen (kind „figure“) bleiben unberührt; die schreibt set_figure_chunks.
+        Ohne Anhang (att_key "", das Abstract eines Eintrags): nur die Abschnitte dieses Eintrags – sonst ersetzte jedes
+        Abstract die Abstracts aller anderen Einträge der Bibliothek."""
+        where, args = "lib=? AND att_key=? AND kind != 'figure'", [lib, att_key]
+        if not att_key:
+            where, args = where + " AND item_key=?", args + [item_key]
         with self.write() as con:
-            old = con.execute("SELECT id, text FROM chunks WHERE lib=? AND att_key=? AND kind != 'figure' ORDER BY ord",
-                              (lib, att_key)).fetchall()
+            old = con.execute(f"SELECT id, text FROM chunks WHERE {where} ORDER BY ord", args).fetchall()
             if old and len(old) == len(chunks) and all(o["text"] == c.text for o, c in zip(old, chunks)):
                 for o, c in zip(old, chunks):
                     breaks = getattr(c, "breaks", None)
@@ -852,7 +856,7 @@ class Store:
                                 (item_key, c.ord, c.kind, c.page_start, c.page_end, c.page_label,
                                  json.dumps(breaks) if breaks else None, o["id"]))
                 return [o["id"] for o in old]
-            con.execute("DELETE FROM chunks WHERE lib=? AND att_key=? AND kind != 'figure'", (lib, att_key))
+            con.execute(f"DELETE FROM chunks WHERE {where}", args)
             ids = []
             for c in chunks:
                 breaks = getattr(c, "breaks", None)
@@ -1026,6 +1030,32 @@ class Store:
         for r in self.con.execute(sql.format(where="")):
             if items is None or (r[0], r[1]) in items:
                 out[(r[0], r[1])] = (int(r[2] or 0), int(r[3] or 0))
+        return out
+
+    def fulltext_states(self, pairs: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """Warum ein Eintrag (k)einen gelesenen Text im Index hat – für Fragen zu ausgewählten Einträgen:
+        text (gelesen), pending (Datei noch nicht gelesen), unreadable (gelesen, aber ohne Text oder mit Fehler),
+        none (keine lesbare Datei in Zotero), unknown (Eintrag noch nicht abgeglichen)."""
+        out: dict[tuple[str, str], str] = {}
+        for lib, key in pairs:
+            has_text = self.con.execute("SELECT 1 FROM chunks WHERE lib=? AND item_key=? AND kind='text' LIMIT 1",
+                                        (lib, key)).fetchone()
+            if has_text:
+                out[(lib, key)] = "text"
+                continue
+            states = {r[0] for r in self.con.execute(
+                "SELECT status FROM attachments WHERE lib=? AND parent=? AND status NOT IN ('skipped','redundant')",
+                (lib, key))}
+            if "pending" in states:
+                out[(lib, key)] = "pending"
+            elif states:  # indexed ohne Textabschnitte, no_text, error
+                out[(lib, key)] = "unreadable"
+            elif self.con.execute("SELECT 1 FROM items WHERE lib=? AND key=? UNION ALL "
+                                  "SELECT 1 FROM attachments WHERE lib=? AND key=? LIMIT 1",
+                                  (lib, key, lib, key)).fetchone():
+                out[(lib, key)] = "none"
+            else:
+                out[(lib, key)] = "unknown"
         return out
 
     def document_chunks(self, lib: str, item_key: str) -> list[dict]:

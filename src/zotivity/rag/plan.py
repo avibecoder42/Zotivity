@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from zotivity.engine import Engine
 from zotivity.extract.chunker import CHARS_PER_TOKEN
 from zotivity.index.store import SearchFilter
+from zotivity.rag.sources import author_year
 from zotivity.rag.stages import MAX_STAGES, MAX_TEXTS, estimate_stages, stage_size
 from zotivity.settings import FULLTEXT_LIMITS, RetrievalSettings, Settings
 
@@ -109,6 +110,31 @@ def scope_docs(engine: Engine, f: SearchFilter) -> list[ScopeDoc]:
     return sorted(docs, key=lambda d: (d.tokens, d.lib, d.item_key))
 
 
+def without_text(engine: Engine, f: SearchFilter, docs: list[ScopeDoc]) -> tuple[int, list[dict]]:
+    """Fragen zu ausgewählten Einträgen (aus Zotero): wie viele gewählt sind und welche davon keinen gelesenen Text im
+    Index haben – von ihnen kennt Zotivity nur Titel und Abstract. Dubletten zählen mit der gewählten Kopie."""
+    refs = list(dict.fromkeys(k for k in f.item_keys if ":" in k))
+    if not refs:
+        return 0, []
+    hidden = engine.copy_resolution()
+    have = {(d.lib, d.item_key) for d in docs}
+    missing = []
+    for ref in refs:
+        pair = tuple(ref.split(":", 1))
+        if hidden.get(pair, pair) not in have:
+            missing.append((ref, pair, hidden.get(pair, pair)))
+    if not missing:
+        return len(refs), []
+    states = engine.store.fulltext_states([used for _, _, used in missing])
+    heads = engine.store.items([pair for _, pair, _ in missing])
+    out = []
+    for ref, pair, used in missing:
+        it = heads.get(pair) or {}
+        label = " – ".join(x for x in (author_year(it) if it else "", it.get("title") or "") if x) or pair[1]
+        out.append({"ref": ref, "state": states.get(used, "unknown"), "label": label[:200]})
+    return len(refs), out
+
+
 @dataclass
 class Plan:
     requested: str  # auto | passages | whole
@@ -131,6 +157,9 @@ class Plan:
     stage_tokens: int = 0
     stage_model: str = "helper"
     stages_reason: str = ""
+    # Fragen zu ausgewählten Einträgen: Zahl der gewählten und die ohne gelesenen Text (nur Titel und Abstract)
+    selected: int = 0
+    without_text: list[dict] = field(default_factory=list)
 
     @property
     def whole_ok(self) -> bool:
@@ -144,6 +173,7 @@ class Plan:
             "session": self.session, "auto": self.auto, "band": self.band, "fixed": self.fixed,
             "stages": self.stages, "stage_tokens": self.stage_tokens, "stage_model": self.stage_model,
             "stages_ok": not self.stages_reason, "stages_reason": self.stages_reason,
+            "selected": self.selected, "without_text": self.without_text,
             "values": {"top_k": c.top_k, "max_chunks_per_doc": c.max_chunks_per_doc, "mmr_lambda": c.mmr_lambda,
                        "neighbor_chunks": c.neighbor_chunks, "context_token_budget": c.context_token_budget,
                        "multi_query": c.multi_query, "research_rounds": c.research_rounds, "rerank": c.rerank},
@@ -177,6 +207,8 @@ def make_plan(engine: Engine, f: SearchFilter, requested: str | None, overrides:
         band, values = auto_values(base, len(docs), settings.chunking.chunk_tokens)
         auto = {k: v for k, v in values.items() if k not in fixed and k not in session and getattr(base, k) != v}
     cfg = retrieval_cfg(settings, {**auto, **session})
+    selected, missing = without_text(engine, f, docs)
     return Plan(requested=requested, mode=mode, n_docs=len(docs), tokens=tokens, limit=limit, provider=provider,
                 reason=reason, cfg=cfg, docs=docs, session=session, auto=auto, band=band, fixed=fixed,
-                stages=n_stages, stage_tokens=size, stage_model=stage_model, stages_reason=stages_reason)
+                stages=n_stages, stage_tokens=size, stage_model=stage_model, stages_reason=stages_reason,
+                selected=selected, without_text=missing)

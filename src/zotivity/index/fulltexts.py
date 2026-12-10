@@ -19,10 +19,11 @@ SKIP_TYPES = frozenset({"note", "attachment", "annotation"})
 BATCH = 4
 
 
-def missing(engine, indexer, corpus_id: int) -> list[dict]:
-    """Einträge des Korpus ohne lesbare Datei (Dubletten aufgelöst: zählt die gewählte Kopie), mit dem letzten Versuch.
-    Anhänge, die Zotivity überspringt (andere Dateiarten) oder die doppelt sind, zählen nicht als Datei."""
-    scope = indexer.scope(corpus_id=corpus_id)
+def missing(engine, indexer, corpus_id: int | None = None, items: list[tuple[str, str]] | None = None) -> list[dict]:
+    """Einträge des Korpus (oder die genannten Einträge, z. B. unter Fragen ausgewählte) ohne lesbare Datei (Dubletten
+    aufgelöst: zählt die gewählte Kopie), mit dem letzten Versuch. Anhänge, die Zotivity überspringt (andere
+    Dateiarten) oder die doppelt sind, zählen nicht als Datei."""
+    scope = engine.resolve_copies(set(items)) if items is not None else indexer.scope(corpus_id=corpus_id)
     if not scope:
         return []
     have = {(r["lib"], r["parent"]) for r in engine.store.con.execute(
@@ -42,13 +43,15 @@ def missing(engine, indexer, corpus_id: int) -> list[dict]:
     return out
 
 
-def find(engine, indexer, port, finder, job: Job, corpus_id: int, again: bool = False) -> dict:
-    """Auftrag „Volltexte suchen“ für einen Korpus. again: auch die schon erfolglos versuchten nochmals."""
-    entries = missing(engine, indexer, corpus_id)
+def find(engine, indexer, port, finder, job: Job, corpus_id: int | None, again: bool = False,
+         items: list[tuple[str, str]] | None = None) -> dict:
+    """Auftrag „Volltexte suchen“ für einen Korpus oder genannte Einträge. again: auch die schon erfolglos versuchten
+    nochmals."""
+    entries = missing(engine, indexer, corpus_id, items)
     if again:
         engine.store.forget_fulltext_finds([(e["lib"], e["item_key"]) for e in entries
                                             if e["find"] and not e["find"]["found"]])
-        entries = missing(engine, indexer, corpus_id)
+        entries = missing(engine, indexer, corpus_id, items)
     todo = [e for e in entries if not e["find"]]
     job.update(phase="Volltexte suchen", total=len(todo), done=0)
     counts: Counter = Counter()

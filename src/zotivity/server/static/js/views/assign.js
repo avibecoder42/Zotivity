@@ -34,7 +34,8 @@ export async function assignDialog(aid) {
 }
 
 async function startIndex(items, corpus) {
-  const job = await submitIndexRun('/api/index/run', { sync: true, items: items.map(x => x.ref) });
+  // Ausdrücklich gewählt: auch früher nicht lesbare Dateien nochmals lesen
+  const job = await submitIndexRun('/api/index/run', { sync: true, items: items.map(x => x.ref), retry_errors: true });
   if (job === false) return;  // eine Rückfrage vor dem Lauf (Dubletten, Scans) wurde abgebrochen
   const show = state.view === 'index' ? null : { label: t('Anzeigen'), onClick: () => navigate('index') };
   const n = items.length;

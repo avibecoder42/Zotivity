@@ -168,6 +168,9 @@ class ChatService:
             focus = figref.Focus()
         figures_open = focus.open_figures(store) if settings.figures.enabled else []
         extra = {"figures_open": figures_open} if figures_open else {}
+        if plan.without_text:  # ausgewählte Einträge ohne gelesenen Text: von ihnen nur Titel und Abstract
+            extra["without_text"] = {"n": len(plan.without_text), "of": plan.selected}
+            yield {"type": "without_text", **extra["without_text"]}
         if plan.mode == "whole":
             done = yield from self._ask_whole(question, chat_id, history, plan, llm_cfg, meter, setup_problem, extra)
             if done:
@@ -283,7 +286,7 @@ class ChatService:
         if not sources:
             text = ("Zu dieser Frage habe ich in den indexierten Texten nichts gefunden. "
                     "Prüfe den gewählten Wissenskorpus und ob seine Texte indexiert sind.")
-            store.add_chat_message(chat_id, "assistant", text, sources=[], meta={"queries": queries})
+            store.add_chat_message(chat_id, "assistant", text, sources=[], meta={"queries": queries, **extra})
             yield {"type": "delta", "text": text}
             yield {"type": "done", "chat_id": chat_id, "usage": meter.usage.as_dict()}
             return
@@ -397,7 +400,7 @@ class ChatService:
             meta={**meta, "raw": raw, "model": served[0], "usage": meter.usage.as_dict(), "basis": basis})
         yield {"type": "done", "chat_id": chat_id, "message_id": msg_id, "model": served[0],
                "usage": meter.usage.as_dict(), "basis": basis, "stages": meta.get("stages"),
-               **({"figures_open": meta["figures_open"]} if meta.get("figures_open") else {})}
+               **{k: meta[k] for k in ("figures_open", "without_text") if meta.get(k)}}
 
     def _ask_stages(self, question: str, chat_id: int, history: list[dict], plan: Plan, llm_cfg, meter: UsageMeter,
                     setup_problem: str | None, extra: dict | None = None):
@@ -463,10 +466,10 @@ class ChatService:
         notes_text = stages.format_notes(texts, parts, notes)
         if not notes_text:
             msg_id = store.add_chat_message(chat_id, "assistant", NO_NOTES, sources=[],
-                                            meta={"mode": "stages", "basis": basis, "stages": stage_meta})
+                                            meta={"mode": "stages", "basis": basis, "stages": stage_meta, **(extra or {})})
             yield {"type": "delta", "text": NO_NOTES}
             yield {"type": "done", "chat_id": chat_id, "message_id": msg_id, "usage": meter.usage.as_dict(),
-                   "basis": basis, "stages": stage_meta}
+                   "basis": basis, "stages": stage_meta, **(extra or {})}
             return True
         system = prompts.STAGES_ANSWER_SYSTEM.format(
             texts="; ".join(f"[{w.n}] {w.citation}: {w.title}" for w in texts), language=language, notes=notes_text)
