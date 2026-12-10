@@ -242,6 +242,10 @@ def test_strategy_title_stats_and_method(indexed, monkeypatch):  # noqa: F811
     assert stats["information systems"] == {"query": "information systems", "docs": 1, "unique": 1}
     appendix = svc.method_appendix(indexed.store.get_review(rid))
     assert "Methode der Literatursuche" in appendix and "| information systems |" in appendix
+    import time as _time  # Erstellung mit Datum und Uhrzeit (Punkt 15)
+
+    created = _time.strftime("%d.%m.%Y, %H:%M", _time.localtime(indexed.store.get_review(rid)["created_at"]))
+    assert f"- Forschungsstand erstellt am: {created}" in appendix
     # Eigener Titel bleibt beim erneuten Vorschlag erhalten
     svc.set_title(rid, "Mein Titel")
     svc.generate_strategy(Job("review", "t"), rid)

@@ -55,6 +55,7 @@ class Document:
     cites: list[list[CiteItem]] = field(default_factory=list)
     appendix: str = ""  # Markdown ohne Belege (z. B. Methode der Literatursuche)
     language: str = "de"
+    created: float | None = None  # Erstellung von Frage bzw. Forschungsstand (Eigenschaften der Word-Datei)
 
     def add_cite(self, items: list[CiteItem]) -> str:
         self.cites.append(items)
@@ -95,7 +96,7 @@ def answer_document(engine: Engine, message_id: int, language: str) -> Document:
     """Antwort aus einem Chat: [n] → Beleg auf Textstelle n (Eintrag + Seite)."""
     msg, question = _message(engine, message_id)
     sources = {s["n"]: s for s in msg.get("sources") or []}
-    doc = Document(title=question or "Zotivity", markdown="", language=language)
+    doc = Document(title=question or "Zotivity", markdown="", language=language, created=msg.get("created_at"))
 
     def repl(m: re.Match) -> str:
         items, seen = [], set()
@@ -119,7 +120,7 @@ def answer_document(engine: Engine, message_id: int, language: str) -> Document:
 def sources_document(engine: Engine, message_id: int, language: str) -> Document:
     """Textstellen einer Antwort: je Stelle Kopf, Zitat und Beleg mit Seite."""
     msg, question = _message(engine, message_id)
-    doc = Document(title=question or "Textstellen", markdown="", language=language)
+    doc = Document(title=question or "Textstellen", markdown="", language=language, created=msg.get("created_at"))
     parts = []
     for s in msg.get("sources") or []:
         cite = doc.add_cite([CiteItem(s["lib"], s["item_key"], _source_page(s))])
@@ -141,7 +142,7 @@ def review_document(engine: Engine, review_id: int, language: str) -> Document:
     docs = {d["item_key"]: d for d in engine.store.review_docs(review_id)}
     data = svc._items((d["lib"], d["item_key"]) for d in docs.values())
     doc = Document(title=(state.get("outline") or {}).get("title") or review["title"], markdown="",
-                   language=state.get("language") or language)
+                   language=state.get("language") or language, created=review.get("created_at"))
 
     def repl(m: re.Match) -> str:
         items = [CiteItem(docs[k]["lib"], k, page) for k, page in parse_citation(m.group(1)) if k in docs]
@@ -853,7 +854,7 @@ def to_docx(doc: Document, cit: Citations) -> bytes:
             'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
             'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
             f"<dc:title>{xesc(doc.title)}</dc:title><dc:creator>Zotivity</dc:creator>"
-            f'<dcterms:created xsi:type="dcterms:W3CDTF">{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}</dcterms:created>'
+            f'<dcterms:created xsi:type="dcterms:W3CDTF">{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(doc.created))}</dcterms:created>'
             "</cp:coreProperties>"),
         "docProps/app.xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'

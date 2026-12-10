@@ -6,6 +6,7 @@ import { t, setLanguage, language } from './core/i18n.js';
 import { shell, handleKey, handleClick, navigate, VIEWS, GLOBAL_VIEWS } from './views/shell.js';
 import { checkUpdates, installUpdate } from './views/settings.js';
 import { applyZoom, installZoom } from './core/zoom.js';
+import { assignDialog } from './views/assign.js';
 
 const VALID_VIEWS = ['guide', ...[...VIEWS, ...GLOBAL_VIEWS].map(v => v.id)];
 const root = document.getElementById('app');
@@ -57,8 +58,10 @@ window.addEventListener('error', e => { api.post('/api/client-error', { part: 'w
 window.addEventListener('unhandledrejection', e => { api.post('/api/client-error', { part: 'promise', message: String(e.reason && e.reason.message || e.reason), stack: String(e.reason && e.reason.stack || '') }).catch(() => {}); });
 
 // Aufruf aus Zotero (Plugin) oder per Adresse: ?view=ask&collection=users/0:KEY | &items=lib:K1,lib:K2 | &corpus=3
+// | ?assign=ID (Einträge ohne Korpus indexieren: zuerst den Korpus wählen)
 export async function openWith(params) {
   const p = params instanceof URLSearchParams ? Object.fromEntries(params) : params || {};
+  if (p.assign) { assignDialog(String(p.assign)); return; }
   const view = p.view || p.tab;
   const ask = ui('ask', {});
   if (p.corpus) { ask.corpora = [Number(p.corpus)]; ask.scope = null; }
@@ -76,6 +79,7 @@ export async function openWith(params) {
     const items = String(p.items).split(',').filter(Boolean);
     ask.scope = { label: t('{n} Einträge aus Zotero', { n: items.length }), filters: { item_keys: items } };
   }
+  if (view === 'settings' && p.section) ui('settings').tab = String(p.section);  // z. B. nach dem Import einer Sicherung
   if (view && VALID_VIEWS.includes(view)) navigate(view);
   else if (p.collection || p.items) navigate('ask');
   update();

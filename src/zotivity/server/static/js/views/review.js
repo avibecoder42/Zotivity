@@ -8,7 +8,7 @@ import * as api from '../core/api.js';
 import { t, OUTPUT_LANGUAGES, languageName } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, card, foldCard, notice, spinner, progress, field, textInput, textArea, select, segmented, numberInput, checkbox, badge, emptyState, multiSelect, paneProps, splitter } from '../ui/components.js';
-import { fmtInt, fmtAgo, fmtDate, fmtDuration, fmtNum, plural, nTexts, nIndexed } from '../core/util.js';
+import { fmtInt, fmtDateTime, createdTip, fmtDuration, fmtNum, plural, nTexts, nIndexed } from '../core/util.js';
 import { markdown } from '../core/markdown.js';
 import { navigate, viewHeader, openCitePopover, unsyncedNotice } from './shell.js';
 import { exportMenu, copyTarget } from './exports.js';
@@ -177,7 +177,7 @@ function reviewList() {
     btn(t('Neuer Forschungsstand'), { kind: 'primary', icon: 'plus', onClick: () => openReview('new') }),
     h('div', { class: 'side-items' }, s.list.length ? s.list.map(r => h('div', {
       key: r.id, class: ['side-item', r.id === s.openId && 'active'], role: 'button', tabindex: 0, onclick: () => openReview(r.id),
-    }, h('div', { class: 'side-item-text', title: `${r.title}\n\n${r.question}` }, h('div', { class: 'side-item-title wrap2' }, r.title), h('div', { class: 'side-item-sub' }, fmtAgo(r.updated_at))),
+    }, h('div', { class: 'side-item-text', title: `${r.title}\n${createdTip(r.created_at, r.updated_at)}\n\n${r.question}` }, h('div', { class: 'side-item-title wrap2' }, r.title), h('div', { class: 'side-item-sub' }, fmtDateTime(r.created_at))),
     iconBtn('trash', t('Löschen'), async e => {
       e.stopPropagation();
       if (!await confirmDialog(t('Forschungsstand löschen?'), t('„{title}“ wird gelöscht. Auswertungsblätter und Notizen in Zotero bleiben erhalten.', { title: r.title }), { ok: t('Löschen'), danger: true })) return;
@@ -219,7 +219,7 @@ function newReviewForm() {
       h('div', { class: 'grid-2' },
         field(t('Titel (optional)'), textInput({ value: f.title, placeholder: t('sonst schlägt Zotivity einen kurzen Titel vor'), onInput: v => { f.title = v; } })),
         field(t('Sprache des Textes'), select({ value: f.language, options: OUTPUT_LANGUAGES.map(c => ({ value: c, label: languageName(c) })), onChange: v => { f.language = v; update(); } })),
-        field(t('Ziel-Länge (Wörter)'), numberInput({ value: f.words, min: 300, max: 40000, step: 500, int: true, onChange: v => { f.words = v; update(); } }), { help: t('Länge des Textes mit Überschriften und Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.') })),
+        field(t('Ziel-Länge (Wörter)'), numberInput({ value: f.words, min: 300, max: 40000, step: 500, int: true, onChange: v => { f.words = v; update(); } }), { help: t('Länge wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.') })),
       h('div', { class: 'row end' },
         btn(t('Anlegen und Suchstrategie vorschlagen'), { kind: 'ai', icon: 'ai', disabled: !!runningJob('review') || !options.length,
           why: options.length ? t('Es läuft bereits ein Auftrag.') : t('Zuerst einen Korpus anlegen.'), onClick: create }))));
@@ -464,7 +464,7 @@ function sheetView(r, d, job) {
         q.seite ? h('span', { class: 'sheet-page' }, q.url ? h('a', { href: q.url, title: t('PDF in Zotero öffnen') }, page(q.seite)) : page(q.seite)) : null))) : null,
     keywords.length ? h('div', { class: 'chips' }, keywords.map((w, i) => h('span', { key: i, class: 'chip sheet-chip' }, h('span', null, w)))) : null,
     h('div', { class: 'sheet-foot' },
-      h('span', { class: 'muted small' }, [v.model && t('Erstellt mit {m}', { m: v.model }), fmtDate(v.created_at), v.basis && t('Grundlage: {b}', { b: sheetBasis(v.basis) })].filter(Boolean).join(' · ')),
+      h('span', { class: 'muted small' }, [v.model && t('Erstellt mit {m}', { m: v.model }), fmtDateTime(v.created_at), v.basis && t('Grundlage: {b}', { b: sheetBasis(v.basis) })].filter(Boolean).join(' · ')),
       h('div', { class: 'sheet-actions' },
         btn(t('In Zotero zeigen'), { size: 'sm', kind: 'ghost', icon: 'zotero', onClick: () => api.openExternal(d.zotero_select) }),
         v.note_select ? btn(t('Notiz in Zotero zeigen'), { size: 'sm', kind: 'ghost', icon: 'file', onClick: () => api.openExternal(v.note_select) }) : null,
@@ -512,7 +512,9 @@ function outlineEditor(r) {
   const total = o.sections.reduce((a, x) => a + (Number(x.words) || 0), 0);
   // Geschriebene Wörter je Abschnitt – der Text bleibt bei seinem Abschnitt, auch wenn die Gliederung umgestellt wird
   const texts = r.state.sections || [];
-  const written = o.sections.map(sec => (sec._from != null && wordsOf(texts[sec._from])) || null);
+  // Wie im Dokument gezählt (Belege ausgeschrieben, vom Dienst); fehlt die Zahl, die Wörter des gespeicherten Textes
+  const shown = r.section_words || [];
+  const written = o.sections.map(sec => (sec._from != null && wordsOf(texts[sec._from]) && (shown[sec._from] ?? wordsOf(texts[sec._from]))) || null);
   return h('div', { class: 'stack' },
     field(t('Titel'), textInput({ value: o.title || '', onInput: v => { o.title = v; s.outlineDirty = true; }, onChange: () => update() })),
     h('div', { class: 'outline' }, o.sections.map((sec, i) => h('div', { key: i, class: 'outline-sec' },
@@ -651,7 +653,7 @@ function step5(r, job) {
   const body = h('div', { class: 'stack' },
     c ? h('div', { class: 'stats-row' },
       stat(c.planned_words ? t('Wörter (geplant: {n})', { n: fmtInt(c.planned_words) }) : t('Wörter'), fmtInt(c.words),
-        t('Text mit Überschriften und Belegen – ohne Literaturverzeichnis und Anhang „Methode der Literatursuche“')),
+        t('Gezählt wie im angezeigten Text und in Word: mit Überschriften und ausgeschriebenen Belegen (Autor Jahr, Seite), ohne Literaturverzeichnis und Anhang „Methode der Literatursuche“')),
       stat(t('zitierte Texte'), t('{a} von {b}', { a: c.cited_docs, b: c.cited_docs + c.uncited_docs.length })),
       stat(t('Zitate geprüft'), fmtInt(c.verified_quotes)),
       stat(t('Zitate unklar'), fmtInt(c.unverified_quotes.length)), stat(t('unbekannte Belege'), fmtInt(c.unknown_keys.length)))
@@ -711,7 +713,8 @@ function reviewDetail() {
       titleEditor(r),
       h('p', { class: 'review-question' }, r.question),
       h('div', { class: 'row wrap small muted' }, icon('corpus', 14), names.length ? names.join(', ') : t('keine Korpora gewählt'), h('span', null, '·'),
-        r.state.language ? languageName(r.state.language) : '', h('span', null, '·'), t('ca. {n} Wörter', { n: fmtInt(r.state.target_words) }))),
+        r.state.language ? languageName(r.state.language) : '', h('span', null, '·'), t('ca. {n} Wörter', { n: fmtInt(r.state.target_words) }),
+        r.created_at ? h('span', null, '·') : null, r.created_at ? h('span', { title: createdTip(r.created_at, r.updated_at) }, t('Erstellt {a}', { a: fmtDateTime(r.created_at) })) : null)),
     job && jobBox(job),
     h('div', { class: 'review-step', key: active }, body));
 }

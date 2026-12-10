@@ -29,8 +29,8 @@ MESSAGES: dict[str, str] = {
     "Zotero-Plugin": "Zotero plugin",
     "Rechtsklick-Menüs in Zotero und Start von Zotivity mit Zotero.":
         "Right-click menus in Zotero and starting Zotivity with Zotero.",
-    "Version {v} ist veraltet – bitte neu installieren (u. a. für genaue Word-Belege).":
-        "Version {v} is outdated – please reinstall (e.g. for exact Word citations).",
+    "Version {v} ist veraltet – bitte neu installieren (u. a. für die Volltextsuche, genaue Word-Belege und das Indexieren einzelner Einträge).":
+        "Version {v} is outdated – please reinstall (e.g. for the full-text search, exact Word citations and indexing single items).",
     "Das Plugin heisst jetzt Zotivity: in Zotero das alte Plugin „ZotLLM“ entfernen und das neue installieren.":
         "The plugin is now called Zotivity: remove the old “ZotLLM” plugin in Zotero and install the new one.",
 
@@ -227,6 +227,7 @@ MESSAGES: dict[str, str] = {
         "Searched: {what} (Zotero library, hybrid semantic and keyword search, Zotivity)",
     "alle indexierten Texte": "all indexed texts",
     "Forschungsfrage: {q}": "Research question: {q}",
+    "Forschungsstand erstellt am: {when}": "Literature review created on: {when}",
     "Suche am: {when}; {n} Kandidaten, davon {k} einbezogen (Vorauswahl durch Sprachmodell, geprüft und bestätigt)":
         "Search on: {when}; {n} candidates, {k} of them included (pre-selected by language model, checked and confirmed)",
     "Suchanfrage": "Search query",
@@ -291,6 +292,51 @@ MESSAGES: dict[str, str] = {
     "Sicherung in den gewählten Ordner …": "Backing up to the chosen folder …",
     "Gesichert in {p}": "Backed up to {p}",
     "Sicherung in den gewählten Ordner fehlgeschlagen: {e}": "Backup to the chosen folder failed: {e}",
+    # -- Sicherung aller Daten als ZIP und Import (1.3.6) ---------------------------------------
+    "Alle Daten sichern": "Back up all data",
+    "Sicherung importieren": "Import backup",
+    "Speicherplatz prüfen …": "Checking disk space …",
+    "Index kopieren …": "Copying the index …",
+    "Packen …": "Packing …",
+    "Sicherheitskopie": "Safety copy",
+    "Jetzige Daten sichern …": "Saving the current data …",
+    "Entpacken": "Unpacking",
+    "Sicherung prüfen und entpacken …": "Checking and unpacking the backup …",
+    "Datenbanken prüfen …": "Checking the databases …",
+    "Es läuft schon eine Sicherung.": "A backup is already running.",
+    "Es wartet kein Import.": "No import is waiting.",
+    "Zu wenig Speicherplatz im Datenordner: Braucht etwa {need}, frei sind {free}.":
+        "Not enough space in the data folder: needs about {need}, {free} free.",
+    "Zu wenig Speicherplatz für die Sicherung: Braucht etwa {need}, frei sind {free}.":
+        "Not enough space for the backup: needs about {need}, {free} free.",
+    "Zu wenig Speicherplatz für den Import: Braucht etwa {need}, frei sind {free}.":
+        "Not enough space for the import: needs about {need}, {free} free.",
+    "Diese Sicherung stammt aus Zotivity {v} und ist neuer als diese Version ({cur}). Bitte zuerst Zotivity aktualisieren.":
+        "This backup comes from Zotivity {v} and is newer than this version ({cur}). Please update Zotivity first.",
+    "In dieser Sicherung fehlt der Index (index.sqlite3).": "The index (index.sqlite3) is missing from this backup.",
+    "Keine gültige ZIP-Datei: {name}": "Not a valid ZIP file: {name}",
+    "Sicherung nicht gefunden: {p}": "Backup not found: {p}",
+    "Das ist keine Sicherung von Zotivity (zotivity-sicherung.json fehlt).":
+        "This is not a Zotivity backup (zotivity-sicherung.json is missing).",
+    "Die Datei {name} in der Sicherung ist beschädigt (Prüfsumme stimmt nicht).":
+        "The file {name} in the backup is damaged (checksum does not match).",
+    "Die Datenbank {name} in der Sicherung ist beschädigt ({e}).": "The database {name} in the backup is damaged ({e}).",
+    "Die Einstellungen in der Sicherung sind nicht lesbar.": "The settings in the backup cannot be read.",
+    "Import fehlgeschlagen: {e}": "Import failed: {e}",
+    "Import nicht übernommen – Dateien sind noch gesperrt: {e}": "Import not taken over – files are still locked: {e}",
+    "Bitte zuerst die laufenden Aufträge abwarten oder abbrechen: {t}": "Please wait for the running tasks or cancel them first: {t}",
+    "Die Sicherung konnte nicht übernommen werden – Zotivity startet mit den bisherigen Daten.":
+        "The backup could not be taken over – Zotivity starts with the current data.",
+    "Sicherungsordner angepasst: {p}": "Backup folder adjusted: {p}",
+    "Sicherungsordner nicht vorhanden ({a}) – der bisherige Ordner dieses Rechners bleibt: {b}":
+        "Backup folder not present ({a}) – this computer's previous folder stays: {b}",
+    "Sicherungsordner nicht vorhanden ({a}) – automatische Sicherung aus, bitte neu wählen.":
+        "Backup folder not present ({a}) – automatic backup off, please choose again.",
+    "Download-Ordner für «Selbst holen» angepasst: {p}": "Download folder for “Fetch yourself” adjusted: {p}",
+    "Download-Ordner für «Selbst holen» nicht vorhanden ({a}) – jetzt der Download-Ordner von Windows.":
+        "Download folder for “Fetch yourself” not present ({a}) – now the Windows download folder.",
+    "CPU-Threads auf «automatisch» gestellt (gesichert: {n}, dieser Rechner hat {c} Kerne).":
+        "CPU threads set to “automatic” (backed up: {n}, this computer has {c} cores).",
     "Keine Textstellen gefunden ({e}); die Antwort stützt sich auf die Karten.":
         "No passages found ({e}); the answer is based on the cards.",
     "Lese {n} Etappen …": "Reading {n} stages …",
@@ -423,6 +469,8 @@ MESSAGES: dict[str, str] = {
     "Ungültige Werte im Preset": "Invalid values in the preset",
     "Nur eigene Presets können gelöscht werden.": "Only custom presets can be deleted.",
     "Der Wissenskorpus enthält noch keine Sammlungen.": "The knowledge corpus does not contain any collections yet.",
+    "Keine Einträge gewählt.": "No items selected.",
+    "Diese Rückfrage aus Zotero ist nicht mehr offen.": "This request from Zotero is no longer open.",
     "Während einer Indexierung wird am Ende automatisch gesichert.": "During indexing, a backup is made automatically at the end.",
     "Sicherung fehlgeschlagen – Details im Protokoll.": "Backup failed – details in the log.",
     "Auftrag nicht gefunden": "Task not found",

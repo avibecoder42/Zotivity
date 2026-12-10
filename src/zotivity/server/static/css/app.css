@@ -477,6 +477,8 @@ details.fold-plain > summary { cursor: pointer; color: var(--ink-2); font-size: 
 .corpus-pick-group { display: flex; flex-direction: column; gap: 1px; }
 .corpus-pick { width: 100%; text-align: left; }
 .corpus-pick .menu-label { flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
+.assign-items { margin: 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 4px; }
+.assign-items li { display: flex; flex-direction: column; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 70; background: rgba(15, 14, 20, .45); display: grid; place-items: center; padding: 20px; animation: fade .12s ease-out; }
 @keyframes fade { from { opacity: 0; } }
@@ -627,7 +629,8 @@ details.fold-plain > summary { cursor: pointer; color: var(--ink-2); font-size: 
 .examples { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 560px; }
 .example { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 10px 14px; text-align: left; cursor: pointer; color: var(--ink-2); }
 .example:hover { border-color: var(--accent-line); color: var(--accent); background: var(--accent-soft); }
-.msg.user { display: flex; justify-content: flex-end; }
+.msg.user { display: flex; flex-direction: column; align-items: flex-end; }
+.msg-time { margin-top: 3px; font-size: 11px; color: var(--ink-3); }
 .bubble { max-width: 78%; background: var(--accent-fill); color: var(--accent-fill-ink); padding: 10px 14px; border-radius: 16px 16px 4px 16px; white-space: pre-wrap; box-shadow: var(--shadow-1); }
 .msg.assistant { display: flex; flex-direction: column; gap: 10px; }
 .statusline { display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 12.5px; }

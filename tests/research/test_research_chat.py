@@ -80,7 +80,8 @@ def test_gemini_request_shape_and_usage():
     assert kw["model"] == "gemini-flash-latest" and kw["contents"][0].parts[0].text == "PROMPT"
     cfg = kw["config"]
     assert cfg.system_instruction == "SYSTEM" and cfg.response_mime_type == "application/json"
-    assert cfg.response_json_schema == SCHEMA and cfg.max_output_tokens == 16000
+    # Ausgabegrenze aus den Modell-Infos (seit dem Abgleich vom 03.12.2026: 65'536, «Automatisch» höchstens 64'000)
+    assert cfg.response_json_schema == SCHEMA and cfg.max_output_tokens == 64000
     assert cfg.thinking_config.thinking_level == types.ThinkingLevel.LOW
     assert chat.usage == {"input_tokens": 400, "output_tokens": 350, "cache_read_input_tokens": 800, "requests": 1}
     assert (chat.provider, chat.vendor, chat.label) == ("gemini", "Google", "Google Gemini (gemini-flash-latest)")

@@ -10,7 +10,8 @@ import { navigate, viewHeader, fmtCosts } from './shell.js';
 import { zoteroHelp, setupCard } from './setup.js';
 import { loadInfo } from './research/common.js';
 import { installedModelsCard, compareButton, builtinOptionsCard, adoptNotice, activateSpace } from './embedmodels.js';
-import { autoCard, safetyCard, backupCard, folderBackupCard, figuresCard } from './indexing.js';
+import { autoCard, safetyCard, backupCard, figuresCard } from './indexing.js';
+import { dataBackupCard } from './backup.js';
 import { duplicatesSettingsCard } from './duplicates.js';
 
 const TABS = [
@@ -753,7 +754,7 @@ function languageTab() {
 // ------------------------------------------------------------------ Darstellung
 // Index: automatisch und in Etappen, Schutz für grosse Bibliotheken, Sicherung (Karten aus indexing.js)
 function indexTab() {
-  return [autoCard(), safetyCard(), figuresCard(), duplicatesSettingsCard(), backupCard(), folderBackupCard()];
+  return [autoCard(), safetyCard(), figuresCard(), duplicatesSettingsCard(), backupCard(() => { st().tab = 'about'; update(); })];
 }
 
 function appearanceTab() {
@@ -804,7 +805,7 @@ const ADVANCED = () => [
     ['review.relevant_chunks_if_long', t('Abschnitte bei langen Texten'), 'int', { min: 5, max: 500 }],
     ['review.sheet_model', t('Modell für Auswertungsblätter'), 'select', { options: [['main', t('Hauptmodell')], ['helper', t('Hilfsmodell')]] }],
     ['review.screening_model', t('Modell für die Vorauswahl'), 'select', { options: [['helper', t('Hilfsmodell')], ['main', t('Hauptmodell')]] }],
-    ['review.target_words', t('Standard-Länge (Wörter)'), 'int', { min: 300, max: 40000, step: 500, help: t('Länge des Textes mit Überschriften und Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.') }],
+    ['review.target_words', t('Standard-Länge (Wörter)'), 'int', { min: 300, max: 40000, step: 500, help: t('Länge wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.') }],
     ['review.parallel_requests', t('Parallele Anfragen'), 'int', { min: 1, max: 16 }],
   ] },
   { id: 'chunking', title: t('Zerlegung in Abschnitte'), icon: 'layers', note: t('Wirkt auf neu indexierte Texte. Für den ganzen Bestand müssten die Texte neu eingelesen werden.'), fields: [
@@ -1017,6 +1018,7 @@ function aboutTab() {
     card(t('Index'), 'index', h('div', { class: 'stats-row' },
       stat(t('Einträge'), fmtInt(x.items)), stat(t('Dateien'), fmtInt(x.attachments)), stat(t('Abschnitte'), fmtInt(x.chunks)),
       stat(t('eingebettet'), fmtInt(x.embedded)), stat(t('Datenbank'), x.db_bytes ? fmtBytes(x.db_bytes) : '–'))),
+    dataBackupCard(() => { s.tab = 'setup'; update(); }),
     card(t('Speicherorte'), 'folder', h('div', { class: 'stack-sm' },
       folder(t('Daten (Index, Verläufe)'), i.data_dir), folder(t('Einstellungen'), i.config_dir), folder(t('Protokolle'), i.log_dir),
       i.keystore && h('div', { class: 'path-row' }, h('div', { class: 'path-label' }, t('Schlüsselspeicher')),

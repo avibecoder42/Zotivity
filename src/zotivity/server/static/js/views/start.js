@@ -224,6 +224,9 @@ function projectOverview(st) {
         btn(t('Archivieren'), { size: 'sm', kind: 'ghost', icon: 'archive', title: t('Projekt ins Archiv verschieben – es lässt sich jederzeit zurückholen'), onClick: () => archiveProject(p) }))),
     // Bibliotheken ohne Abgleich (z. B. nach dem Import auf einem anderen Rechner): Hinweis mit „Jetzt abgleichen“
     unsyncedNotice(unsyncedLibraries(p)),
+    // automatische Sicherung fehlgeschlagen oder übersprungen (z. B. zu wenig Platz)
+    state.status && state.status.backup_error ? notice('warning', t('Letzte Sicherung fehlgeschlagen: {e}', { e: state.status.backup_error }),
+      h('div', { class: 'notice-actions' }, btn(t('Zur Sicherung'), { size: 'sm', onClick: () => { ui('settings').tab = 'about'; navigate('settings'); } }))) : null,
     st.research ? nextStep(st) : null,
     h('div', { class: 'start-cards' },
       actionCard('litsearch', t('Recherche'), t('Neue Literatur in Fachdatenbanken suchen, sichten und nach Zotero übernehmen.'), () => navigate('research')),

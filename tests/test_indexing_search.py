@@ -52,6 +52,21 @@ def test_full_pipeline(zengine, fake_zotero):
     assert hits[0].chunk["item_key"] == "ITEMB001"
 
 
+def test_items_only_run_reads_just_those_items(zengine, fake_zotero):
+    """Rechtsklick in Zotero → Ausgewählte Einträge indexieren: nur diese, nicht die offenen Texte aller Korpora
+    (10.12.2026: ein Eintrag gewählt, 187 Texte im Lauf)."""
+    build_library(fake_zotero)
+    c = zengine.store.corpora()[0]
+    zengine.store.update_corpus(c["id"], sources=["users/0:COLB0002"])
+    result, job = run_index(zengine, items=["users/0:ITEMA001"])
+    assert result["extracted"] == 1 and job.counters["docs_total"] == 1
+    assert zengine.store.attachment("users/0", "ATTA0001")["status"] == "indexed"
+    assert zengine.store.attachment("users/0", "ATTB0001")["status"] == "pending"  # gehört zum Korpus, war nicht gewählt
+    # Ohne Einträge gilt weiter: alle Korpora
+    result, _ = run_index(zengine)
+    assert result["extracted"] == 1 and zengine.store.attachment("users/0", "ATTB0001")["status"] == "indexed"
+
+
 def test_collection_filter_includes_subcollections(zengine, fake_zotero):
     build_library(fake_zotero)
     run_index(zengine)

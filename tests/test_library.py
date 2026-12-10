@@ -139,7 +139,11 @@ def test_outdated_plugin_is_reported(client):
     client.get("/api/plugin/info?client=zotero-plugin&version=1.1.0")
     s = step()
     assert not s["done"] and "Version 1.1.0 ist veraltet" in s["detail"] and "Volltextsuche" in s["detail"]
+    # ab 1.3.6 fragt Zotivity bei Einträgen ohne Korpus nach dem Korpus – davor gilt das Plugin als veraltet
     client.get("/api/plugin/info?client=zotero-plugin&version=1.3.1")
+    s = step()
+    assert not s["done"] and "Indexieren einzelner Einträge" in s["detail"]
+    client.get("/api/plugin/info?client=zotero-plugin&version=1.3.6")
     assert step()["done"]
 
 

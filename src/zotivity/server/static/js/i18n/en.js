@@ -1947,11 +1947,7 @@ export default {
   '„Kürzen“ lässt das Sprachmodell den Abschnitt auf die Länge aus der Gliederung straffen – ohne die Auswertungsblätter, also ohne neue Inhalte. Danach den Abschnitt lesen.':
     '“Shorten” has the language model tighten the section to the length from the outline – without the evaluation sheets, so without new content. Read the section afterwards.',
   'Wörter (geplant: {n})': 'words (planned: {n})',
-  'Text mit Überschriften und Belegen – ohne Literaturverzeichnis und Anhang „Methode der Literatursuche“':
-    'Text with headings and citations – without the bibliography and the “Literature search method” appendix',
   '· geschrieben: {n}': '· written: {n}',
-  'Länge des Textes mit Überschriften und Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.':
-    'Length of the text with headings and citations – the bibliography and the “Literature search method” appendix come on top.',
   // 1.1.0: Modul „Recherche“ (views/research.js, views/research/)
   ', {n} Fehler': ', {n} errors',
   '.ris-Dateien hierher ziehen oder klicken': 'Drag .ris files here or click',
@@ -2735,9 +2731,6 @@ export default {
   'Danach die Abschnitte neu schreiben, die diesen Text zitieren: {list} (Schritt „Schreiben“, Stift beim Abschnitt).': 'Then rewrite the sections that cite this text: {list} (step “Write”, pencil next to the section).',
   'Auswertungsblatt neu erstellt. Abschnitte mit diesem Beleg neu schreiben: {list}': 'Evaluation sheet rebuilt. Rewrite the sections citing it: {list}',
   'Veraltet: Der Text wurde nach diesem Blatt neu eingelesen (z. B. nach einer Texterkennung). Das Blatt beruht noch auf der alten Fassung. „Blatt neu erstellen“ wertet den neuen Text aus.': 'Outdated: the text was read again after this sheet was made (e.g. after text recognition). The sheet is still based on the old version. “Recreate sheet” evaluates the new text.',
-  'Gesichert in {p}': 'Backed up to {p}',
-  'Sicherung in einen eigenen Ordner': 'Backup to a folder of your choice',
-  'Kopiert Index, Projekte, Chats, Forschungsstände, Recherchen, Einstellungen und eigene Zitierstile in einen frei wählbaren Ordner, z. B. in switchdrive, OneDrive oder auf einen USB-Stick. API-Schlüssel gehören nicht dazu; sie bleiben im Schlüsselspeicher des Betriebssystems.': 'Copies index, projects, chats, literature reviews, database searches, settings and your own citation styles to a folder of your choice, e.g. in switchdrive, OneDrive or on a USB stick. API keys are not included; they stay in the operating system\'s credential store.',
   'Ordner für die Sicherung': 'Backup folder',
   'kein Ordner – Sicherung aus': 'no folder – backup off',
   'Keine Sicherung in einen Ordner': 'No backup to a folder',
@@ -2746,10 +2739,8 @@ export default {
   'wöchentlich': 'weekly',
   'nur von Hand': 'manually only',
   'alle {n} Stunden': 'every {n} hours',
-  'Sicherungen behalten': 'Backups to keep',
   'Letzte Sicherung fehlgeschlagen: {e}': 'Last backup failed: {e}',
   'In diesem Ordner liegt noch keine Sicherung.': 'There is no backup in this folder yet.',
-  'Wiederherstellen: Zotivity beenden und die Dateien einer Sicherung in den Datenordner kopieren. Die Anleitung liegt als WIEDERHERSTELLEN.txt in jeder Sicherung.': 'To restore: quit Zotivity and copy the files of a backup into the data folder. Each backup contains the instructions as WIEDERHERSTELLEN.txt.',
   'Grundlage: Karten von {c} von {n} und {p} Textstellen aus {d}': 'Basis: cards of {c} of {n} and {p} passages from {d}',
   'Überblicksfragen erhalten von jedem Text eine kurze Karte und dazu die passendsten Textstellen. Vergleiche von Begriffen oder Positionen gelten als Detailfragen. Automatisch: das Hilfsmodell ordnet die Frage ein (mit der Mehrfachsuche).': 'Overview questions get a short card per text plus the best matching passages. Comparisons of concepts or positions count as detail questions. Automatic: the helper model classifies the question (with multi-query).',
   'Abbildungen': 'Figures',
@@ -2956,4 +2947,86 @@ export default {
   '{m} wird am {d} abgeschaltet. Nachfolger: {r}.': '{m} will be shut down on {d}. Successor: {r}.',
   '„Gesamt“ wieder ab dem ersten Aufruf': '“Total” from the first call again',
   '„Gesamt“ zählt ab jetzt; gelöscht wird nichts.': '“Total” counts from now on; nothing is deleted.',
+  // 1.3.6: Einträge aus Zotero ohne Korpus, Erstellung mit Uhrzeit, Wörter wie im Dokument
+  'In welchen Korpus gehört der Eintrag?': 'Which corpus does the item belong to?',
+  'In welchen Korpus gehören die {n} Einträge?': 'Which corpus do the {n} items belong to?',
+  'Dieser Eintrag aus Zotero ist in keinem Wissenskorpus. Ohne Korpus lässt er sich bei Fragen und im Forschungsstand nicht auswählen – nur in Zotero über Rechtsklick → Zotivity → „Fragen zu ausgewählten Einträgen …“.':
+    'This item from Zotero is not in any knowledge corpus. Without a corpus it cannot be chosen in Ask or in the literature review – only in Zotero via right-click → Zotivity → “Ask about selected items …”.',
+  'Diese Einträge aus Zotero sind in keinem Wissenskorpus. Ohne Korpus lassen sie sich bei Fragen und im Forschungsstand nicht auswählen – nur in Zotero über Rechtsklick → Zotivity → „Fragen zu ausgewählten Einträgen …“.':
+    'These items from Zotero are not in any knowledge corpus. Without a corpus they cannot be chosen in Ask or in the literature review – only in Zotero via right-click → Zotivity → “Ask about selected items …”.',
+  'Ohne Korpus indexieren': 'Index without a corpus',
+  'Neuer Korpus …': 'New corpus …',
+  'Neuer Korpus mit diesem Eintrag': 'New corpus with this item',
+  'Anlegen und indexieren': 'Create and index',
+  'Zurück': 'Back',
+  'und {n} weitere': 'and {n} more',
+  'In „{name}“ aufgenommen – der Eintrag wird indexiert.': 'Added to “{name}” – the item is being indexed.',
+  '{n} Einträge in „{name}“ aufgenommen – sie werden indexiert.': '{n} items added to “{name}” – they are being indexed.',
+  'Der Eintrag wird ohne Korpus indexiert.': 'The item is being indexed without a corpus.',
+  '{n} Einträge werden ohne Korpus indexiert.': '{n} items are being indexed without a corpus.',
+  'heute, {time}': 'today, {time}',
+  'gestern, {time}': 'yesterday, {time}',
+  'Erstellt {a}': 'Created {a}',
+  'Erstellt {a} · zuletzt geändert {b}': 'Created {a} · last changed {b}',
+  'Gezählt wie im angezeigten Text und in Word: mit Überschriften und ausgeschriebenen Belegen (Autor Jahr, Seite), ohne Literaturverzeichnis und Anhang „Methode der Literatursuche“':
+    'Counted as in the displayed text and in Word: with headings and citations written out (author year, page), without the bibliography and the “Literature search method” appendix',
+  'Länge wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen – Literaturverzeichnis und Anhang „Methode der Literatursuche“ kommen dazu.':
+    'Length as in the finished document: with headings and citations written out – the bibliography and the “Literature search method” appendix come on top.',
+  // 1.3.6: Sicherung aller Daten als ZIP und Import (views/backup.js)
+  'Sicherung': 'Backup',
+  'Packt Index, Projekte, Chats, Forschungsstände, Recherchen, Kostenverlauf, Einstellungen und eigene Zitierstile in eine ZIP-Datei – z. B. in switchdrive, OneDrive oder auf einen USB-Stick. Es bleiben die zwei neuesten. Eine solche Datei lässt sich auf einem neuen Rechner direkt importieren. API-Schlüssel gehören nicht dazu; sie bleiben im Schlüsselspeicher des Betriebssystems.':
+    'Packs index, projects, chats, literature reviews, searches, cost history, settings and your own citation styles into one ZIP file – e.g. in switchdrive, OneDrive or on a USB stick. The two newest are kept. Such a file can be imported directly on a new computer. API keys are not included; they stay in the operating system’s key store.',
+  'Abgebrochen.': 'Cancelled.',
+  'Gesichert.': 'Backed up.',
+  'Gesichert: {p}': 'Backed up: {p}',
+  'Pfad der Sicherung': 'Path of the backup',
+  'Eine ZIP-Datei «Zotivity-Sicherung-…» oder ein früherer Sicherungsordner.': 'A ZIP file “Zotivity-Sicherung-…” or an earlier backup folder.',
+  'Weiter': 'Next',
+  'Sicherung vom {d} von «{c}» (Zotivity {v}), {s}.': 'Backup of {d} from “{c}” (Zotivity {v}), {s}.',
+  'Alle bisherigen Daten werden ersetzt: Index, Projekte, Korpora, Chats, Forschungsstände, Recherchen, Kostenverlauf, Einstellungen und eigene Zitierstile.':
+    'All current data will be replaced: index, projects, corpora, chats, literature reviews, searches, cost history, settings and your own citation styles.',
+  'Vorher legt Zotivity eine Sicherheitskopie der jetzigen Daten im Datenordner an (bis {s}). Mit ihr lässt sich der Import rückgängig machen.':
+    'First, Zotivity saves a safety copy of the current data in the data folder (up to {s}). It can be used to undo the import.',
+  'Für eine Sicherheitskopie der jetzigen Daten reicht der Platz nicht (braucht etwa {n}, frei sind {f}). Ohne sie sind die jetzigen Daten nach dem Import weg.':
+    'There is not enough space for a safety copy of the current data (needs about {n}, {f} free). Without it, the current data is gone after the import.',
+  'Auf diesem Rechner fehlen Schlüssel für: {k}. API-Schlüssel sind nie in einer Sicherung – danach unter Sprachmodelle eintragen.':
+    'Keys are missing on this computer for: {k}. API keys are never in a backup – enter them under Language models afterwards.',
+  'Zotero gehört nicht dazu: vorher in Zotero synchronisieren. Auf einem anderen Rechner gleicht Zotivity die Bibliothek neu ab. Ohne Zotero-Sync bekommt «Meine Bibliothek» dort neue Schlüssel – dann passt der Index nicht zu ihr.':
+    'Zotero is not included: sync Zotero first. On another computer Zotivity re-syncs the library. Without Zotero sync, “My Library” gets new keys there – then the index does not match it.',
+  'Danach startet Zotivity neu und übernimmt die Sicherung.': 'Zotivity then restarts and takes over the backup.',
+  'Zu wenig Speicherplatz im Datenordner: Braucht etwa {n}, frei sind {f}.': 'Not enough space in the data folder: needs about {n}, {f} free.',
+  'Sicherung importieren': 'Import backup',
+  'Sicherung importieren?': 'Import backup?',
+  'Sicherung importieren …': 'Import backup …',
+  'Importieren und neu starten': 'Import and restart',
+  'Ohne Sicherheitskopie importieren': 'Import without a safety copy',
+  'Zotivity startet neu und übernimmt die Sicherung …': 'Zotivity is restarting and takes over the backup …',
+  'Sicherung bereit. Zotivity beenden und neu starten – beim Start wird sie übernommen.': 'Backup ready. Quit and restart Zotivity – it is taken over at startup.',
+  'Zotivity beenden und neu starten – beim Start wird die Sicherung übernommen.': 'Quit and restart Zotivity – the backup is taken over at startup.',
+  'Schlüssel fehlen für: {k} – unter Sprachmodelle eintragen.': 'Keys missing for: {k} – enter them under Language models.',
+  'Sicherung importiert: {n}': 'Backup imported: {n}',
+  'Stand vom {d}, Rechner «{c}», Zotivity {v}.': 'State of {d}, computer “{c}”, Zotivity {v}.',
+  'Nicht in der Sicherung: Modelldatei des eingebauten Embedding-Modells, Zugriff auf Zotero, Zotero-Plugin. Die Einrichtung zeigt, was noch fehlt.':
+    'Not in the backup: the model file of the built-in embedding model, access to Zotero, the Zotero plugin. The setup shows what is still missing.',
+  'Rückgängig: die Sicherheitskopie unten importieren.': 'Undo: import the safety copy below.',
+  'Einrichtung öffnen': 'Open setup',
+  'Import bereit: {n}': 'Import ready: {n}',
+  'Er wird beim Neustart übernommen.': 'It is taken over at the restart.',
+  'Zotivity beenden und neu starten – beim Start wird er übernommen.': 'Quit and restart Zotivity – it is taken over at startup.',
+  'Jetzt neu starten': 'Restart now',
+  'Letzte Sicherung: {s}': 'Last backup: {s}',
+  'frei im Ordner: {s}': 'free in the folder: {s}',
+  'nächste etwa {s} (ungepackt)': 'next about {s} (uncompressed)',
+  'Zu wenig Platz für die nächste Sicherung: Braucht etwa {n}, frei sind {f}. Automatische Sicherungen werden übersprungen.':
+    'Not enough space for the next backup: needs about {n}, {f} free. Automatic backups are skipped.',
+  'Der Ordner liegt in einem Cloud-Ordner: Die Sicherung enthält Volltextabschnitte, Chats und Forschungsstände. Zotivity prüft den Platz auf der Festplatte, nicht das Kontingent in der Cloud.':
+    'The folder is in a cloud folder: the backup contains full-text passages, chats and literature reviews. Zotivity checks the space on the disk, not the cloud quota.',
+  'Importieren …': 'Import …',
+  'Ein Import wartet auf den Neustart.': 'An import is waiting for the restart.',
+  'Sicherheitskopie vor dem letzten Import (im Datenordner; wird nach einer Woche mit der nächsten Sicherung gelöscht):':
+    'Safety copy before the last import (in the data folder; deleted with the next backup after a week):',
+  'Macht den Import rückgängig': 'Undoes the import',
+  'Nur der Index, im Datenordner auf demselben Laufwerk. Alle Daten als ZIP sichern und importieren: Programm & Daten → Sicherung.':
+    'Only the index, in the data folder on the same drive. Back up and import all data as ZIP: Program & data → Backup.',
+  'Zur Sicherung': 'Go to backup',
 };

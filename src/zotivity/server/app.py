@@ -65,14 +65,17 @@ LEGACY_CSRF_HEADERS = ("x-zotllm", "x-zoterollm")  # Plugin und Installer frühe
 STATIC_VERSIONED = re.compile(r"^/static/v\d[\w.+-]*/(.+)$")  # v0.9.0 – nicht der Ordner „vendor“
 # Ältere Plugins kennen /zotivity/find-fulltext (Volltextsuche, ab 1.3.1) und /zotivity/uris (Word-Belege) noch nicht;
 # bis 0.7.3 hiess das Plugin „ZoteroLLM“
-PLUGIN_MIN_VERSION = "1.3.1"
+PLUGIN_MIN_VERSION = "1.3.1"  # Volltextsuche (Zotero sucht mit)
+PLUGIN_CURRENT = "1.3.6"  # Einrichtung empfiehlt diese: Einträge indexieren mit Rückfrage zum Korpus
 RENAMED_IN = "1.1.0"
 
 
 def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: int | None = None,
-               on_open_ui=None, on_idle_exit=None, research: ResearchService | None = None) -> FastAPI:
+               on_open_ui=None, on_idle_exit=None, research: ResearchService | None = None,
+               on_restart=None) -> FastAPI:
     """on_exit: beendet den Dienst; on_open_ui(params): zeigt das Programmfenster (nur im Desktop-Programm);
     on_idle_exit: Beenden, weil Zotero geschlossen ist – darf mit False ablehnen (Standard: on_exit);
+    on_restart(): Programm neu starten (nur im Desktop-Programm; z. B. nach dem Import einer Sicherung);
     research: Dienst des Moduls „Recherche“ (Standard: research.db im Datenordner, research_adapters.py)."""
     engine = engine or Engine()
     research = research or build_research_service(engine)
@@ -316,6 +319,8 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
             "keystore": keys.backend_info(),
             # geschätzte Kosten seit dem Start von Zotivity (nur Modelle mit Preis) für die Leiste
             "costs": session_costs(),
+            # letzte Sicherung in den gewählten Ordner fehlgeschlagen (z. B. zu wenig Platz): Hinweis auf der Startseite
+            "backup_error": tr(engine.store.get_meta(backup_mod.META_ERROR) or "") if settings.backup.folder else "",
         }
 
     def session_costs() -> dict:
@@ -394,7 +399,7 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         all_stats = engine.store.scope_stats(indexer.scope(), emb.get("space")) if corpora else None
         plugin_seen = engine.store.get_meta("plugin_seen")
         plugin_version = engine.store.get_meta("plugin_version") or "0"
-        plugin_old = version_tuple(plugin_version) < version_tuple(PLUGIN_MIN_VERSION)
+        plugin_old = version_tuple(plugin_version) < version_tuple(PLUGIN_CURRENT)
         main_label = PROVIDERS.get(llm.provider, PROVIDERS["ollama"]).label
         steps = [
             {"id": "zotero", "title": "Zotero verbinden", "done": bool(zot.get("local_api")),
@@ -420,7 +425,7 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
             {"id": "plugin", "title": "Zotero-Plugin", "optional": True, "done": bool(plugin_seen) and not plugin_old,
              "detail": ("Das Plugin heisst jetzt Zotivity: in Zotero das alte Plugin „ZotLLM“ entfernen und das neue "
                         "installieren." if plugin_seen and version_tuple(plugin_version) < version_tuple(RENAMED_IN) else
-                        f"Version {plugin_version} ist veraltet – bitte neu installieren (u. a. für die Volltextsuche und genaue Word-Belege)."
+                        f"Version {plugin_version} ist veraltet – bitte neu installieren (u. a. für die Volltextsuche, genaue Word-Belege und das Indexieren einzelner Einträge)."
                         if plugin_seen and plugin_old else
                         "Rechtsklick-Menüs in Zotero und Start von Zotivity mit Zotero.")},
         ]
@@ -1934,7 +1939,7 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         return {"runs": [tr_fields(r, "title", "stopped", "error") for r in runs]}
 
     @app.get("/api/index/runs/{run_id}")
-    def index_run(run_id: int):
+    def index_run_detail(run_id: int):
         r = engine.store.index_run(run_id)
         if not r:
             raise HTTPException(404, "Nicht gefunden")
@@ -2025,10 +2030,20 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
                           lambda job: figures_mod.describe(engine, job, items=items, redo_without_image=True),
                           group="figures")
 
-    # Sicherung in einen selbst gewählten Ordner (Einstellungen → Index): Index, Recherchen, Einstellungen, Zitierstile
+    # Sicherung aller Daten als ZIP in einen selbst gewählten Ordner und Import (Einstellungen → Programm & Daten)
     def _backup_status() -> dict:
         s = backup_mod.status(engine)
-        return {**s, "error": tr(s["error"])}
+        rep = s.get("import_report")
+        if rep:
+            rep = {**rep, "report": [tr(x) for x in rep.get("report") or []]}
+        pend = s.get("pending_import")
+        if pend:
+            pend = {**pend, "report": [tr(x) for x in pend.get("report") or []]}
+        return {**s, "error": tr(s["error"]), "import_report": rep, "pending_import": pend,
+                "can_restart": on_restart is not None}
+
+    def busy_jobs() -> list[dict]:
+        return [j for j in engine.jobs.list() if j["status"] in ("queued", "running")]
 
     @app.get("/api/backup")
     def backup_status():
@@ -2036,17 +2051,26 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
 
     @app.post("/api/backup")
     def backup_now(body: dict = Body(default={})):
-        """Jetzt sichern; mit {"folder": …} zuerst den Ordner prüfen und als Einstellung übernehmen."""
+        """Jetzt sichern (Auftrag); mit {"folder": …} zuerst den Ordner prüfen und als Einstellung übernehmen."""
         folder = body.get("folder")
         try:
             if folder is not None:
                 checked = backup_mod.check_folder(folder)
                 engine.settings_store.update({"backup": {"folder": str(checked)}})
-            result = backup_mod.run_backup(engine)
+            else:
+                backup_mod.check_folder(engine.settings.backup.folder)
         except backup_mod.BackupError as e:
             engine.store.set_meta(backup_mod.META_ERROR, str(e))
             raise HTTPException(400, tr(str(e))) from None
-        return {**_backup_status(), "result": result}
+
+        def work(job):
+            try:
+                return backup_mod.run_backup(engine, job=job)
+            except backup_mod.BackupError as e:
+                engine.store.set_meta(backup_mod.META_ERROR, str(e))
+                raise
+
+        return job_or_409("backup", "Alle Daten sichern", work, group="backup")
 
     @app.post("/api/backup/check")
     def backup_check(body: dict = Body(...)):
@@ -2054,6 +2078,52 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
             return {"folder": str(backup_mod.check_folder(body.get("folder") or ""))}
         except backup_mod.BackupError as e:
             raise HTTPException(400, tr(str(e))) from None
+
+    @app.post("/api/backup/inspect")
+    def backup_inspect(body: dict = Body(...)):
+        """Sicherung vor dem Import prüfen: {"path": ZIP-Datei oder Sicherungsordner}."""
+        try:
+            return backup_mod.inspect(engine, str(body.get("path") or ""))
+        except backup_mod.BackupError as e:
+            raise HTTPException(400, tr(str(e))) from None
+
+    @app.post("/api/backup/import")
+    def backup_import(body: dict = Body(...)):
+        """Import bereitstellen: {"path": …, "safety": true}. Ersetzt wird beim Neustart (POST /api/backup/restart)."""
+        others = [j for j in busy_jobs() if j["kind"] != "backup"]
+        if others:
+            titles = ", ".join(j["title"] for j in others)
+            raise HTTPException(409, tr(f"Bitte zuerst die laufenden Aufträge abwarten oder abbrechen: {titles}"))
+        path, safety = str(body.get("path") or ""), body.get("safety", True) is not False
+        try:
+            info = backup_mod.inspect(engine, path)
+        except backup_mod.BackupError as e:
+            raise HTTPException(400, tr(str(e))) from None
+        need = info["need"] if safety else info["need_without_safety"]
+        if info["free"] < need:
+            raise HTTPException(400, tr(f"Zu wenig Speicherplatz für den Import: Braucht etwa "
+                                        f"{backup_mod.size_text(need)}, frei sind {backup_mod.size_text(info['free'])}."))
+        return job_or_409("backup", "Sicherung importieren",
+                          lambda job: backup_mod.stage_import(engine, path, job, safety=safety), group="backup")
+
+    @app.delete("/api/backup/import")
+    def backup_import_discard():
+        return {"discarded": backup_mod.discard_pending(), **_backup_status()}
+
+    @app.post("/api/backup/restart")
+    def backup_restart():
+        """Neu starten, damit ein bereitgestellter Import übernommen wird."""
+        if not backup_mod.pending_import():
+            raise HTTPException(400, "Es wartet kein Import.")
+        if on_restart is None:
+            return {"restarting": False}
+        threading.Timer(0.5, on_restart).start()
+        return {"restarting": True}
+
+    @app.delete("/api/backup/report")
+    def backup_report_dismiss():
+        backup_mod.dismiss_report()
+        return {"ok": True}
 
     @app.post("/api/index/run")
     def index_run(body: dict = Body(default={})):
@@ -2319,7 +2389,7 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         indexes = body.get("sections")
         if indexes is not None and (not isinstance(indexes, list) or not all(isinstance(i, int) for i in indexes)):
             raise HTTPException(400, "Ungültige Abschnitte")
-        if not (indexes or reviews.long_sections(r.get("state") or {})):
+        if not (indexes or reviews.long_sections(r.get("state") or {}, reviews.word_counter(rid))):
             raise HTTPException(400, "Kein Abschnitt ist länger als geplant.")
         return job_or_409("review", "Forschungsstand: Abschnitte kürzen",
                           lambda job: reviews.shorten(job, rid, indexes), group="review")
@@ -2402,15 +2472,57 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
         base = str(request.base_url)
         return {"version": __version__, "ui_url": base, "launcher": launcher_command()}
 
+    def item_corpora(refs: list[str], item_cols: dict | None = None) -> dict[str, list[dict]]:
+        """Korpora, in denen die Einträge vorkommen: {"lib:KEY": [{id, name}, …]}. item_cols: Sammlungen je Eintrag laut
+        Zotero (Plugin ab 1.3.6) – so zählen auch Einträge, die Zotivity noch nicht abgeglichen hat."""
+        item_cols = {str(k): {str(c) for c in v or []} for k, v in (item_cols or {}).items() if isinstance(v, list)}
+        if item_cols:  # neue Untersammlungen kennen (nur die Bibliotheken der Einträge)
+            zot = engine.zotero()
+            for lib in sorted({r.split(":", 1)[0] for r in refs}):
+                try:
+                    engine.store.replace_collections(lib, zot.collections(lib))
+                except Exception:  # noqa: BLE001 - ohne Zotero: der zuletzt bekannte Baum
+                    pass
+        out: dict[str, list[dict]] = {r: [] for r in refs}
+        for c in engine.store.corpora():
+            scope = indexer.scope(corpus_id=c["id"], resolve=False)
+            below: dict[str, set[str]] = {}
+            for r in refs:
+                lib, key = r.split(":", 1)
+                hit = (lib, key) in scope
+                cols = item_cols.get(r) or set()
+                for src in c["sources"] if not hit else []:
+                    slib, _, skey = src.partition(":")
+                    if slib != lib:
+                        continue
+                    if skey in ("*", f"@{key}"):
+                        hit = True
+                    elif cols and not skey.startswith("@"):
+                        if skey not in below:
+                            below[skey] = engine.store.collection_descendants(lib, skey)
+                        hit = bool(cols & below[skey])
+                    if hit:
+                        break
+                if hit:
+                    out[r].append({"id": c["id"], "name": c["name"]})
+        return out
+
+    # Einträge aus Zotero ohne Korpus: warten auf die Wahl im Programmfenster (Korpus, neuer Korpus oder ohne)
+    assign_requests: dict[str, dict] = {}
+
     @app.post("/api/plugin/index")
     def plugin_index(body: dict = Body(...)):
         """Rechtsklick in Zotero: Sammlung(en) bzw. Einträge indexieren.
 
         Sammlungen, die noch in keinem Wissenskorpus sind, erhalten einen eigenen Korpus (Name der Sammlung),
-        damit sie künftig mit aktualisiert werden und bei Fragen auswählbar sind."""
+        damit sie künftig mit aktualisiert werden und bei Fragen auswählbar sind.
+
+        Einträge: genau diese (nicht die offenen Texte aller Korpora). Einträge, die in keinem Korpus vorkommen, wären
+        bei Fragen nirgends auswählbar – für sie fragt das Programmfenster zuerst, in welchen Korpus sie gehören (oder
+        ohne Korpus). Plugin ab 1.3.6: {"items": ["lib:KEY", …], "item_collections": {…}, "titles": {…}}; ältere:
+        {"lib": …, "items": [KEY, …]}."""
         lib = body.get("lib") or "users/0"
         cols = [f"{lib}:{k}" for k in body.get("collections") or []]
-        items = [f"{lib}:{k}" for k in body.get("items") or []]
         if cols:
             known = set(engine.corpus_sources())
             try:
@@ -2426,7 +2538,49 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
                     name, n = f"{info['label']} ({n})", n + 1
                 cid = engine.store.create_corpus(name, [src], "Aus Zotero per Rechtsklick angelegt")
                 engine.store.assign_corpus(engine.active_project_id(), cid)
-        return index_run({"sync": True, "collections": cols or None, "items": items or None})
+            return index_run({"sync": True, "collections": cols})
+        items = list(dict.fromkeys(str(k) if ":" in str(k) else f"{lib}:{k}" for k in body.get("items") or []))
+        if not items:
+            raise HTTPException(400, "Keine Einträge gewählt.")
+        where = item_corpora(items, body.get("item_collections") if isinstance(body.get("item_collections"), dict) else None)
+        known = [r for r in items if where[r]]
+        orphans = [r for r in items if not where[r]]
+        out: dict = {"corpora": sorted({c["name"] for r in known for c in where[r]}, key=str.casefold),
+                     "known": len(known), "orphans": len(orphans)}
+        if known:
+            out.update(index_run({"sync": True, "items": known}))
+        if orphans:
+            titles = body.get("titles") if isinstance(body.get("titles"), dict) else {}
+            aid = f"{int(time.time() * 1000):x}"
+            assign_requests[aid] = {"items": orphans, "titles": {r: str(titles[r])[:300] for r in orphans if titles.get(r)},
+                                    "created": time.time()}
+            for old in sorted(assign_requests, key=lambda k: assign_requests[k]["created"])[:-20]:
+                assign_requests.pop(old, None)
+            shown = bool(on_open_ui({"assign": aid})) if on_open_ui is not None else False
+            out.update({"needs_corpus": True, "assign": aid, "shown": shown})
+        return out
+
+    @app.get("/api/plugin/assign/{aid}")
+    def plugin_assign(aid: str):
+        """Einträge einer Rückfrage aus Zotero (Korpus wählen): Titel, Ort und ob sie inzwischen in einem Korpus sind."""
+        req = assign_requests.get(aid)
+        if not req:
+            raise HTTPException(404, "Diese Rückfrage aus Zotero ist nicht mehr offen.")
+        refs = req["items"]
+        infos = describe_sources(engine, [f"{lib}:@{key}" for lib, key in (r.split(":", 1) for r in refs)])
+        where = item_corpora(refs)
+        items = []
+        for r, info in zip(refs, infos):
+            lib, key = r.split(":", 1)
+            label = req["titles"].get(r) if info.get("missing") else info["label"]
+            items.append({"ref": r, "lib": lib, "key": key, "label": label or info["label"], "path": info["path"],
+                          "corpora": [c["id"] for c in where[r]]})
+        return {"id": aid, "items": items}
+
+    @app.delete("/api/plugin/assign/{aid}")
+    def plugin_assign_done(aid: str):
+        assign_requests.pop(aid, None)
+        return {"done": aid}
 
     @app.get("/api/app/info")
     def app_info():
@@ -2439,7 +2593,8 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
     @app.post("/api/ui/open")
     def ui_open(body: dict = Body(default={})):
         """Programmfenster zeigen (zweiter Programmstart, Zotero-Plugin). Ohne Fenster: shown=false."""
-        params = {k: str(v) for k, v in (body or {}).items() if k in ("view", "tab", "collection", "items", "corpus")}
+        params = {k: str(v) for k, v in (body or {}).items()
+                  if k in ("view", "tab", "section", "collection", "items", "corpus", "assign")}
         if on_open_ui is None:
             return {"shown": False}
         return {"shown": bool(on_open_ui(params))}

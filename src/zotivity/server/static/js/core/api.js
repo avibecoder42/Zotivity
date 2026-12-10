@@ -105,6 +105,12 @@ export async function chooseFolder(start) {
   return null;
 }
 
+export async function chooseFile(start) {
+  const d = desktop();
+  if (d && d.choose_file) return d.choose_file(start || null);
+  return null;
+}
+
 export async function revealPath(path) {
   const d = desktop();
   if (d) return d.reveal(path);

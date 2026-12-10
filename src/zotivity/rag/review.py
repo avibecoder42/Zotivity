@@ -155,8 +155,25 @@ LONG_FACTOR = 1.2  # ab 20 % über dem Plan gilt ein Abschnitt als zu lang
 
 
 def count_words(text: str) -> int:
-    """Wörter wie in der Anzeige: Überschrift und Belege zählen mit, Literaturverzeichnis und Anhang nicht."""
+    """Wörter des gespeicherten Textes, wie ihn das Sprachmodell schreibt: Belege als Platzhalter („[@KEY, S. 3]“).
+    Für Anzeige und Ziel-Länge zählt ReviewService.word_counter – Belege ausgeschrieben wie im Dokument."""
     return len((text or "").split())
+
+
+_HAS_WORD = re.compile(r"\w")
+DISPLAY_RATIO = 1.13  # ausgeschriebene Belege machen einen Text etwa so viel länger (bis Abschnitte gemessen sind)
+
+
+def count_display_words(text: str) -> int:
+    """Wörter wie in Word: nur Wörter mit Buchstaben oder Ziffern („##“, „-“ und „|“ der Formatierung zählen nicht)."""
+    return sum(1 for w in (text or "").split() if _HAS_WORD.search(w))
+
+
+def display_ratio(raw: int, shown: int) -> float:
+    """Wie viel länger der angezeigte Text ist als der gespeicherte (Belege ausgeschrieben); bei wenig Text geschätzt."""
+    if raw < 50 or shown <= 0:
+        return DISPLAY_RATIO
+    return min(1.6, max(0.9, shown / raw))
 
 
 def section_budget(planned: list, index: int, written_before: list[int]) -> int:
@@ -411,6 +428,13 @@ def repair_outline_keys(outline: dict | None, keys) -> dict:
 _NAME_TAIL = r"(?:\s+(?:et\s+al\.|u\.\s?a\.)|(?:\s*,\s*[^\s,\[\]]+)*,?\s+(?:and|und|&)\s+[^\s,\[\]]+)?"
 
 
+def cite_label(item: dict, page: str, first: bool, before: str, page_prefix: str = "S.") -> str:
+    """Beleg, wie ihn der Forschungsstand zeigt: „Müller et al. 2020, S. 3“. „Shin et al. [@KEY]“: Steht der Name schon
+    im Satz (before), nennt der erste Beleg nur Jahr und Seite."""
+    who = str(item.get("year") or "o. J.") if first and named_before(before, item) else author_year(item)
+    return who + (f", {NO_PAGE}" if page == NO_PAGE else f", {page_prefix} {page}" if page else "")
+
+
 def named_before(before: str, item: dict) -> bool:
     """Steht die erste Autorin bzw. der erste Autor direkt vor dem Beleg („Shin et al. [@KEY]“, „Shin und Kim [@KEY]“)?
     Dann nennt der Beleg nur Jahr und Seite (in Zotero: suppress-author) – sonst stünde der Name doppelt da."""
@@ -631,7 +655,8 @@ class ReviewService:
         review["unsynced_libraries"] = unsynced
         # Prüfung aus einer älteren Version (ohne unvollständige oder zu lange Abschnitte, gelöschte Texte): auffrischen
         check = review["state"].get("check")
-        if check and any(k not in check for k in ("incomplete_sections", "removed_docs", "long_sections", "repaired_keys")) \
+        if check and any(k not in check for k in ("incomplete_sections", "removed_docs", "long_sections", "repaired_keys",
+                                                  "words_mode")) \
                 and review["state"].get("sections"):
             try:
                 self.check(review_id)
@@ -639,6 +664,9 @@ class ReviewService:
                 review["state"] = self.store.get_review(review_id)["state"]
             except Exception as e:  # noqa: BLE001 - die Anzeige darf daran nicht scheitern
                 log.warning("Prüfung nicht aufgefrischt: %s", e)
+        # Wörter je Abschnitt wie im Dokument (Gliederung: „geschrieben: …“)
+        count = self.word_counter(review_id)
+        review["section_words"] = [count(sec.get("text") or "") for sec in review["state"].get("sections") or []]
         return review
 
     # ------------------------------------------------------------------------------
@@ -1557,12 +1585,17 @@ class ReviewService:
         llm_cfg = self.engine.settings.llm
         planned = [s.get("words") for s in state["outline"]["sections"]]
         index = len(before)
-        written = [count_words(s["text"]) for s in before]
-        words = section_budget(planned, index, written) if index < len(planned) else int(sec.get("words") or 500)
+        count = self.word_counter(review["id"])
+        written = [count(s["text"]) for s in before]  # wie im Dokument
+        shown = section_budget(planned, index, written) if index < len(planned) else int(sec.get("words") or 500)
+        # Das Modell schreibt Belege als Platzhalter „[@KEY]“, die im Dokument länger werden: Vorgabe umrechnen
+        raw_before = sum(count_words(s["text"]) for s in before)
+        ratio = display_ratio(raw_before, sum(written))
+        words = max(30, round(shown / ratio))
         budget = ""
         if written:
-            budget = (f" Die bisherigen Abschnitte haben {sum(written)} Wörter; für den ganzen Text sind etwa "
-                      f"{sum(int(p or 500) for p in planned)} vorgesehen.")
+            budget = (f" Die bisherigen Abschnitte haben {raw_before} Wörter; für den ganzen Text sind etwa "
+                      f"{round(sum(int(p or 500) for p in planned) / ratio)} vorgesehen.")
         prompt = WRITE_PROMPT.format(
             question=review["question"], language=self._language(state), outline=outline_text,
             previous="\n\n".join(s["text"] for s in before if has_text(s)) or "(noch keine)", heading=sec.get("heading", ""),
@@ -1651,7 +1684,8 @@ class ReviewService:
             self.store.update_review_state(review_id, state)
             job.step()
         state["step"] = "written"
-        self._finish_writing(job, review_id, state, meta, sum(len(s["text"].split()) for s in sections))
+        count = self.word_counter(review_id)
+        self._finish_writing(job, review_id, state, meta, sum(count(s["text"]) for s in sections))
         return {"sections": len(sections), "written": len(todo)}
 
     def rewrite_section(self, job: Job, review_id: int, index: int) -> dict:
@@ -1666,16 +1700,17 @@ class ReviewService:
                                               sections[:index])
         state["sections"] = sections
         job.step()
-        self._finish_writing(job, review_id, state, meta, len(sections[index]["text"].split()))
+        self._finish_writing(job, review_id, state, meta, self.word_counter(review_id)(sections[index]["text"]))
         return {"section": index}
 
-    def long_sections(self, state: dict) -> list[dict]:
-        """Abschnitte, die mehr als 20 % über ihrer geplanten Länge liegen."""
+    def long_sections(self, state: dict, count=None) -> list[dict]:
+        """Abschnitte, die mehr als 20 % über ihrer geplanten Länge liegen (count: word_counter des Forschungsstands)."""
+        count = count or count_display_words
         planned = [s.get("words") for s in (state.get("outline") or {}).get("sections", [])]
         out = []
         for i, sec in enumerate(state.get("sections") or []):
             plan = int(planned[i] or 0) if i < len(planned) else 0
-            words = count_words(sec.get("text", ""))
+            words = count(sec.get("text", ""))
             if plan and words > LONG_FACTOR * plan:
                 out.append({"index": i, "heading": sec.get("heading", ""), "words": words, "planned": plan})
         return out
@@ -1687,13 +1722,14 @@ class ReviewService:
         review, state, meta, model, effort, _system, _outline = self._write_context(review_id, job)
         sections = list(state.get("sections") or [])
         planned = [s.get("words") for s in state["outline"]["sections"]]
-        todo = [x["index"] for x in self.long_sections(state)] if indexes is None else indexes
+        count = self.word_counter(review_id)
+        todo = [x["index"] for x in self.long_sections(state, count)] if indexes is None else indexes
         todo = [i for i in todo if 0 <= i < min(len(sections), len(planned)) and planned[i]]
         if not todo:
             raise ValueError("Kein Abschnitt ist länger als geplant.")
         llm_cfg = self.engine.settings.llm
         job.update(phase="Kürzen", total=len(todo), done=0)
-        before_words = sum(count_words(sections[i]["text"]) for i in todo)
+        before_words = sum(count(sections[i]["text"]) for i in todo)
         kept = []
         for i in todo:
             job.check()
@@ -1704,7 +1740,9 @@ class ReviewService:
             thinking = usage_log.learned_thinking(model.provider, model.model, effort, "Forschungsstand") or 0
             params = GenParams(max_tokens=max(min(4000, room), min(room, limit * 4 + 4000 + thinking)),
                                temperature=llm_cfg.temperature, effort=effort)
-            prompt = SHORTEN_PROMPT.format(words=count_words(old), limit=limit, text=old)
+            # Grenze im Dokument (angezeigte Wörter) → in den Wörtern des gespeicherten Textes, den das Modell sieht
+            raw_old = count_words(old)
+            prompt = SHORTEN_PROMPT.format(words=raw_old, limit=round(limit / display_ratio(raw_old, count(old))), text=old)
             c = model.complete(SHORTEN_SYSTEM, [ChatMessage("user", prompt)], params)
             stopped = truncation(c.stop_reason)
             if stopped and not (stopped == "length" and params.max_tokens >= room):
@@ -1723,7 +1761,7 @@ class ReviewService:
                 self.store.update_review_state(review_id, state)
             job.step()
         state["sections"] = sections
-        after_words = sum(count_words(sections[i]["text"]) for i in todo)
+        after_words = sum(count(sections[i]["text"]) for i in todo)
         check = self._finish_writing(job, review_id, state, meta, after_words)
         msg = f"Gekürzt: {before_words} → {after_words} Wörter"
         if kept:
@@ -1813,6 +1851,7 @@ class ReviewService:
                 unverified.append({"quote": quote[:300], "keys": keys})
         outline_secs = (state.get("outline") or {}).get("sections", [])
         planned = [s.get("words") for s in outline_secs]
+        count = self.word_counter(review_id)
         incomplete = []
         for i, sec in enumerate(state.get("sections", [])):
             if not has_text(sec):  # noch nicht geschrieben: steht unter missing_sections
@@ -1820,7 +1859,7 @@ class ReviewService:
             reasons = incomplete_reasons(sec, planned[i] if i < len(planned) else None)
             if reasons:
                 incomplete.append({"index": i, "heading": sec.get("heading", ""), "reasons": reasons,
-                                   "words": len(sec.get("text", "").split()),
+                                   "words": count(sec.get("text", "")),
                                    "planned": planned[i] if i < len(planned) else None})
         # Belege auf Texte, die in Zotero gelöscht wurden und keine Kopie mehr haben (references.repair stellt die
         # übrigen beim Öffnen um). Bibliotheken ohne Abgleich zählen nicht: Dort fehlt der Eintrag nur im Katalog.
@@ -1832,9 +1871,10 @@ class ReviewService:
                    for k in sorted(used) if docs[k]["lib"] not in waiting
                    and (cited_items.get((docs[k]["lib"], k)) or {"removed": True}).get("removed")]
         result = {
-            "words": count_words(text),
+            "words": count(text),
+            "words_mode": "display",  # wie im Dokument (Belege ausgeschrieben); ältere Prüfungen zählten Platzhalter
             "planned_words": sum(int(p or 0) for p in planned),
-            "long_sections": self.long_sections(state),
+            "long_sections": self.long_sections(state, count),
             "cited_docs": len(used),
             "uncited_docs": [{"key": k, "lib": docs[k]["lib"]} for k in docs if k not in used],
             "unknown_keys": unknown,
@@ -1855,6 +1895,33 @@ class ReviewService:
         state["check"] = result
         self.store.update_review_state(review_id, state)
         return result
+
+    def word_counter(self, review_id: int):
+        """Zählt Wörter wie im angezeigten Text und in Word: Belege ausgeschrieben („(Müller et al. 2020, S. 3)“),
+        Überschriften mit, Literaturverzeichnis und Anhang nicht. Gilt für Anzeige, Ziel-Länge, Prüfung und Kürzen."""
+        review = self.store.get_review(review_id) or {"state": {}}
+        lang = (review["state"] or {}).get("language") or "de"
+        page_prefix = "S." if lang == "de" else "p."
+        docs = {d["item_key"]: d for d in self.store.review_docs(review_id)}
+        items = self._items((d["lib"], d["item_key"]) for d in docs.values())
+
+        def count(text: str) -> int:
+            text = latex_to_text(text or "")
+
+            def resolve(m: re.Match) -> str:
+                parsed = parse_citation(m.group(1))
+                if not parsed:
+                    return m.group(0)
+                out = []
+                for i, (key, page) in enumerate(parsed):
+                    d = docs.get(key)
+                    out.append(cite_label(items.get((d["lib"], key), {}), page, i == 0, text[:m.start()], page_prefix)
+                               if d else f"[?{key}]")
+                return "(" + "; ".join(out) + ")"
+
+            return count_display_words(self._CITE.sub(resolve, text))
+
+        return count
 
     def render(self, review_id: int, with_links: bool = True, body_only: bool = False,
                link_target: str | None = None, cites: list[dict] | None = None) -> str:
@@ -1900,9 +1967,7 @@ class ReviewService:
                     used.append(key)
                 it = items.get((d["lib"], key), {})
                 no_page = page == NO_PAGE
-                # „Shin et al. [@KEY]“: der Name steht schon im Satz – der Beleg nennt nur Jahr und Seite
-                who = str(it.get("year") or "o. J.") if i == 0 and named_before(text[:m.start()], it) else author_year(it)
-                label = who + (f", {NO_PAGE}" if no_page else f", {page_prefix} {page}" if page else "")
+                label = cite_label(it, page, i == 0, text[:m.start()], page_prefix)
                 if not with_links:
                     out.append(label)
                     continue
@@ -1950,8 +2015,10 @@ class ReviewService:
         searched = f"Durchsucht: {what} (Zotero-Bibliothek, hybride Bedeutungs- und Stichwortsuche, Zotivity)"
         when_line = (f"Suche am: {when}; {len(docs)} Kandidaten, davon {included} einbezogen "
                      "(Vorauswahl durch Sprachmodell, geprüft und bestätigt)")
+        created = time.strftime("%d.%m.%Y, %H:%M", time.localtime(review["created_at"])) if review.get("created_at") else "–"
         lines = ["## " + tr("Anhang: Methode der Literatursuche", lang), "",
                  "- " + tr(f"Forschungsfrage: {question}", lang),
+                 "- " + tr(f"Forschungsstand erstellt am: {created}", lang),
                  "- " + tr(searched, lang),
                  "- " + tr(when_line, lang),
                  "",

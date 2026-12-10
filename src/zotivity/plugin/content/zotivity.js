@@ -287,6 +287,37 @@ Zotivity = {
     return groups;
   },
 
+  // Einträge für „Ausgewählte Einträge indexieren“: dazu ihre Sammlungen (Zotivity prüft damit, in welchen Korpora sie
+  // vorkommen – auch bei neuen Einträgen) und ein kurzer Titel für die Rückfrage, falls sie in keinem Korpus sind
+  selectedItemRefs(context) {
+    let refs = [];
+    let cols = {};
+    let titles = {};
+    for (let item of context.items || []) {
+      let top = item.parentItem || item;
+      if (top.isNote && top.isNote()) continue;
+      let ref = `${this.libPath(top.libraryID)}:${top.key}`;
+      if (ref in cols) continue;
+      refs.push(ref);
+      cols[ref] = [];
+      try {
+        cols[ref] = top.getCollections().map((id) => Zotero.Collections.get(id)).filter(Boolean).map((c) => c.key);
+      } catch (e) {
+        this.log("Sammlungen von " + ref + ": " + e);
+      }
+      try {
+        let who = top.getField("firstCreator") || "";
+        let year = (top.getField("date", true, true) || "").slice(0, 4).replace(/^0+$/, "");
+        let title = top.getField("title") || "";
+        let head = [who, year].filter(Boolean).join(" ");
+        titles[ref] = head && title ? `${head} – ${title}` : head || title;
+      } catch (e) {
+        this.log("Titel von " + ref + ": " + e);
+      }
+    }
+    return { refs, cols, titles };
+  },
+
   async indexCollections(context) {
     let cols = this.selectedCollections(context);
     if (!cols.length) return;
@@ -311,19 +342,28 @@ Zotivity = {
     }
   },
 
+  // Indexiert genau die gewählten Einträge. Sind welche in keinem Korpus, fragt Zotivity in seinem Fenster, wohin sie
+  // gehören (Korpus wählen, neu anlegen oder ohne Korpus) – die übrigen starten sofort.
   async indexItems(context) {
-    let groups = this.selectedItemKeys(context);
-    if (!groups.size) return;
+    let { refs, cols, titles } = this.selectedItemRefs(context);
+    if (!refs.length) return;
     if (!(await this.ensureService())) return;
     try {
-      let n = 0;
-      let queued = false;
-      for (let [lib, keys] of groups) {
-        let r = await this.request("POST", "api/plugin/index", { lib, items: [...keys] });
-        if (r && r.queued) queued = true;
-        n += keys.size;
+      let r = (await this.request("POST", "api/plugin/index", { items: refs, item_collections: cols, titles })) || {};
+      let parts = [];
+      let n = r.known || 0;
+      if (n) {
+        let what = n === 1 ? "1 Eintrag" : `${n} Einträgen`;
+        let where = r.corpora && r.corpora.length ? ` – zu finden in: ${r.corpora.join(", ")}` : "";
+        parts.push((r.queued ? `Indexierung von ${what} wartet in der Warteschlange` : `Indexierung von ${what} gestartet`) + where + ".");
       }
-      this.notify(queued ? `Indexierung von ${n} Einträgen wartet in der Warteschlange` : `Indexierung von ${n} Einträgen gestartet`);
+      if (r.needs_corpus) {
+        if (!r.shown) Zotero.launchURL(this.baseURL + "?assign=" + encodeURIComponent(r.assign));
+        let m = r.orphans || 0;
+        parts.push(m === 1 ? "1 Eintrag ist in keinem Korpus – Zotivity fragt, wohin er gehört."
+          : `${m} Einträge sind in keinem Korpus – Zotivity fragt, wohin sie gehören.`);
+      }
+      this.notify(parts.join(" ") || "Nichts zu indexieren.");
     } catch (e) {
       this.notify("Indexierung nicht gestartet: " + e.message, true);
     }

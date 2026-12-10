@@ -46,6 +46,25 @@ export function fmtDate(ts) {
   return new Date(ts * 1000).toLocaleString(locale());
 }
 
+// Zeitpunkt mit Datum und Uhrzeit (ohne Sekunden): „heute, 14:32“, „gestern, 9:05“, sonst „5.12.2026, 14:32“
+export function fmtDateTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  const time = d.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
+  const day = x => { const c = new Date(x); c.setHours(0, 0, 0, 0); return c.getTime(); };
+  const diff = Math.round((day(Date.now()) - day(d)) / 86400000);
+  if (diff === 0) return t('heute, {time}', { time });
+  if (diff === 1) return t('gestern, {time}', { time });
+  return `${d.toLocaleDateString(locale())}, ${time}`;
+}
+
+// Tooltip für Listen: wann erstellt und wann zuletzt geändert
+export function createdTip(created, updated) {
+  const a = fmtDateTime(created);
+  const b = fmtDateTime(updated);
+  return !b || b === a ? t('Erstellt {a}', { a }) : t('Erstellt {a} · zuletzt geändert {b}', { a, b });
+}
+
 export function debounce(fn, ms) {
   let tm;
   return (...args) => { clearTimeout(tm); tm = setTimeout(() => fn(...args), ms); };

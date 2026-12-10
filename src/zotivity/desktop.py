@@ -280,6 +280,19 @@ class JsApi:
             return None
         return result if isinstance(result, str) else result[0]
 
+    def choose_file(self, start=None):
+        """Sicherung zum Importieren wählen: ZIP-Datei oder das Manifest eines früheren Sicherungsordners."""
+        import webview
+
+        kind = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
+        begin = Path(str(start)) if start and Path(str(start)).is_dir() else Path.home()
+        result = self._host.window.create_file_dialog(
+            kind, directory=str(begin), allow_multiple=False,
+            file_types=("Zotivity-Sicherung (*.zip;zotivity-sicherung.json)", "Alle Dateien (*.*)"))
+        if not result:
+            return None
+        return result if isinstance(result, str) else result[0]
+
     def _ask_save_path(self, filename: str) -> str | None:
         import webview
 
@@ -324,7 +337,7 @@ class DesktopHost:
         schedule_startup_backup(self.engine)  # Sicherung in den gewählten Ordner, falls fällig
         cfg = self.engine.settings.server
         app = create_app(self.engine, on_exit=self.quit, exit_after_minutes=self.exit_with_zotero,
-                         on_open_ui=self.show, on_idle_exit=self.quit_if_hidden)
+                         on_open_ui=self.show, on_idle_exit=self.quit_if_hidden, on_restart=self.restart)
         config = uvicorn.Config(app, host=cfg.host, port=cfg.port, log_level="warning", access_log=False,
                                 log_config=None, timeout_graceful_shutdown=5)
         self.server = uvicorn.Server(config)
@@ -441,6 +454,15 @@ class DesktopHost:
             except Exception:  # noqa: BLE001
                 os._exit(0)
 
+    def restart(self) -> None:
+        """Neu starten (nach dem Import einer Sicherung): ein neues Programm starten, das wartet, bis dieses beendet
+        ist, und dann den Import übernimmt (backup.apply_pending_import), bevor es eine Datenbank öffnet."""
+        cmd = restart_command(os.getpid(), "view=settings&section=about")
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        log.info("Neustart: %s", cmd)
+        subprocess.Popen(cmd, creationflags=flags, close_fds=True, cwd=str(Path.home()))  # noqa: S603
+        self.quit()
+
     def quit_if_hidden(self) -> bool:
         """Zotero ist geschlossen: nur beenden, wenn niemand das Fenster benutzt."""
         if self.visible:
@@ -508,12 +530,60 @@ class DesktopHost:
 
 
 # ---------------------------------------------------------------------------------- Start
+def restart_command(pid: int, open_params: str = "") -> list[str]:
+    """Befehl für einen Neustart: gebündelt dieselbe EXE, sonst dieses Modul mit demselben Python."""
+    args = ["--wait-for", str(pid)] + (["--open", open_params] if open_params else [])
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *args]
+    return [sys.executable, "-m", "zotivity.desktop", *args]
+
+
+def wait_for_exit(pid: int, timeout: float = 60.0) -> bool:
+    """Warten, bis ein Prozess beendet ist (Neustart: das alte Programm gibt Fenster, Port und Dateien frei)."""
+    if pid <= 0 or pid == os.getpid():
+        return True
+    if sys.platform == "win32":
+        import ctypes
+
+        synchronize = 0x00100000
+        handle = ctypes.windll.kernel32.OpenProcess(synchronize, False, pid)
+        if not handle:
+            return True  # schon beendet
+        try:
+            return ctypes.windll.kernel32.WaitForSingleObject(handle, int(timeout * 1000)) == 0
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def apply_import_at_start() -> None:
+    """Eine bereitgestellte Sicherung übernehmen, bevor eine Datenbank geöffnet ist (Import unter Programm & Daten)."""
+    from zotivity import backup
+
+    try:
+        backup.apply_pending_import()
+    except Exception as e:  # noqa: BLE001 - mit den bisherigen Daten weiterstarten
+        log.exception("Import der Sicherung nicht übernommen")
+        from zotivity.i18n import tr
+
+        _message_box(tr("Die Sicherung konnte nicht übernommen werden – Zotivity startet mit den bisherigen Daten.")
+                     + f"\n\n{tr(str(e))}", flags=0x30)
+
+
 def run_desktop(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog=APP_NAME)
     parser.add_argument("--background", action="store_true", help="ohne Fenster starten (Zotero-Plugin)")
     parser.add_argument("--exit-with-zotero", type=int, metavar="MIN")
     parser.add_argument("--open", default="", help="Ansicht öffnen, z. B. view=ask&collection=users/0:KEY")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--wait-for", type=int, default=0, help=argparse.SUPPRESS)  # Neustart: PID des alten Programms
     args, _unknown = parser.parse_known_args(argv)
 
     from urllib.parse import parse_qsl
@@ -522,6 +592,8 @@ def run_desktop(argv: list[str]) -> int:
 
     setup_logging(quiet=True)
     params = dict(parse_qsl(args.open)) if args.open else None
+    if args.wait_for:
+        wait_for_exit(args.wait_for)
 
     # Bereits gestartet? Dann dort das Fenster zeigen.
     existing = _running_instance()
@@ -545,6 +617,7 @@ def run_desktop(argv: list[str]) -> int:
         return 0
 
     _create_mutex()
+    apply_import_at_start()
     import webview
 
     host = DesktopHost(background=args.background, exit_with_zotero=args.exit_with_zotero)

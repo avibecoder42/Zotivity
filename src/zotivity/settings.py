@@ -209,11 +209,10 @@ class FigureSettings(BaseModel):
 
 
 class BackupSettings(BaseModel):
-    # Sicherung in einen selbst gewählten Ordner (z. B. switchdrive): Index, Recherchen, Einstellungen, eigene
-    # Zitierstile (backup.py); "" = aus
+    # Sicherung aller Daten als ZIP in einen selbst gewählten Ordner (z. B. switchdrive): Index, Recherchen, Kosten,
+    # Einstellungen, eigene Zitierstile (backup.py); "" = aus
     folder: str = ""
-    # so viele Sicherungen bleiben im Ordner
-    keep: int = Field(3, ge=1, le=30)
+    # es bleiben immer die zwei neuesten (backup.KEEP; bis 1.3.5 hier einstellbar)
     # automatisch höchstens einmal in so vielen Stunden (nach Indexierläufen und kurz nach dem Start); 0 = nur von Hand
     every_hours: int = Field(24, ge=0, le=720)
 

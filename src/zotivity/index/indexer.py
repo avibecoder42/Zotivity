@@ -624,6 +624,9 @@ class Indexer:
         progress = job.counters
         progress.update(docs_total=0, docs_done=0, chunks_embedded=0, embed_rate=0.0, current=None,
                         recent=[], queue=[], eta=None)
+        if items and collections is None and corpus_id is None:
+            # Nur Einträge (Rechtsklick in Zotero, Suche): genau diese – ohne Sammlungen gälten sonst alle Korpora
+            collections = []
 
         sources = self.sources_for(corpus_id, collections)
         libraries = self.engine.libraries_of(sources + list(items or []))

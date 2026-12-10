@@ -252,6 +252,45 @@ def test_plugin_index_creates_corpus(client):
     assert [c["name"] for c in client.get("/api/corpora").json()["corpora"]].count("Soziale Arbeit") == 1
 
 
+def test_plugin_index_items_asks_for_corpus(zengine, fake_zotero, monkeypatch):
+    """Einträge ohne Korpus: nicht indexieren, sondern im Programmfenster nach dem Korpus fragen; die übrigen sofort –
+    auch neue Einträge, die Zotivity noch nicht kennt (Sammlungen laut Plugin)."""
+    build_library(fake_zotero)
+    run_index(zengine)
+    monkeypatch.setattr("zotivity.server.app.ollama_available", lambda url: False)
+    c = zengine.store.corpora()[0]
+    zengine.store.update_corpus(c["id"], sources=["users/0:COLB0002"])
+    fake_zotero.add_item("ITEMD001", "Fallakten digital", "Keller", "2025", collections=["COLB0002"])
+    fake_zotero.add_pdf("ATTD0001", "ITEMD001", ["Digitale Fallakten in der Sozialen Arbeit. " * 40])
+    fake_zotero.add_item("ITEME001", "Jugend online", "Huber", "2023", collections=["COLC0003"])
+    fake_zotero.add_pdf("ATTE0001", "ITEME001", ["Jugendliche und soziale Medien im Alltag. " * 40])
+    opened = []
+    app = create_app(zengine, on_open_ui=lambda p: opened.append(p) or True)
+    with TestClient(app) as cl:
+        body = {"items": ["users/0:ITEMD001", "users/0:ITEME001"],
+                "item_collections": {"users/0:ITEMD001": ["COLB0002"], "users/0:ITEME001": ["COLC0003"]},
+                "titles": {"users/0:ITEME001": "Huber 2023 – Jugend online"}}
+        r = cl.post("/api/plugin/index", json=body, headers=H).json()
+        assert r["known"] == 1 and r["orphans"] == 1 and r["corpora"] == ["Alles"]
+        assert r["needs_corpus"] and r["shown"] and opened == [{"assign": r["assign"]}]
+        assert wait_job(cl, r["id"])["counters"]["docs_total"] == 1
+        assert zengine.store.attachment("users/0", "ATTD0001")["status"] == "indexed"
+        assert zengine.store.attachment("users/0", "ATTE0001")["status"] == "pending"
+        a = cl.get(f"/api/plugin/assign/{r['assign']}").json()
+        assert [(x["ref"], x["corpora"]) for x in a["items"]] == [("users/0:ITEME001", [])]
+        assert a["items"][0]["label"] == "Jugend online"  # inzwischen abgeglichen: Titel aus dem Index
+        # Korpus gewählt (wie der Dialog): aufnehmen, dann genau diesen Eintrag indexieren
+        cl.post(f"/api/corpora/{c['id']}/items", json={"items": [{"lib": "users/0", "key": "ITEME001"}]}, headers=H)
+        job = cl.post("/api/index/run", json={"sync": True, "items": ["users/0:ITEME001"]}, headers=H).json()
+        assert wait_job(cl, job["id"])["counters"]["docs_total"] == 1
+        assert cl.delete(f"/api/plugin/assign/{r['assign']}", headers=H).json() == {"done": r["assign"]}
+        assert cl.get(f"/api/plugin/assign/{r['assign']}").status_code == 404
+        # Älteres Plugin (Bibliothek + Schlüssel): Eintrag im Korpus → sofort, ohne Fenster
+        r = cl.post("/api/plugin/index", json={"lib": "users/0", "items": ["ITEME001"]}, headers=H).json()
+        assert r["known"] == 1 and not r.get("needs_corpus") and len(opened) == 1
+        wait_job(cl, r["id"])
+
+
 def test_setup_and_provider_switch(client):
     steps = {s["id"]: s for s in client.get("/api/setup").json()["steps"]}
     assert steps["zotero"]["done"] and steps["corpus"]["done"] and steps["index"]["done"]

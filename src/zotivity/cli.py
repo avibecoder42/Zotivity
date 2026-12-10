@@ -35,6 +35,14 @@ def cmd_serve(args) -> None:
     from zotivity.server.app import create_app
     from zotivity.service import clear_state, read_state, write_state
 
+    existing = read_state()
+    if not (existing and _alive(existing)):
+        from zotivity.backup import apply_pending_import
+
+        try:  # bereitgestellte Sicherung übernehmen, bevor eine Datenbank geöffnet ist
+            apply_pending_import()
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("Import der Sicherung nicht übernommen – Start mit den bisherigen Daten")
     engine = Engine()
     from zotivity.install_options import take_installer_choice
 

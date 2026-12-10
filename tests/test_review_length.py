@@ -4,7 +4,7 @@ zu lange Abschnitte und „Kürzen“ (Anlass: 1600 Wörter geplant, rund 2400 g
 from fastapi.testclient import TestClient
 
 from zotivity.jobs import Job
-from zotivity.rag.review import count_words, section_budget
+from zotivity.rag.review import count_display_words, count_words, display_ratio, section_budget
 from test_truncation import H, Scripted, service
 
 LONG = "## Einleitung\n\n" + "Jugendliche nutzen Chatbots häufig und vielfältig. " * 30 + "[@A, S. 2]."
@@ -38,15 +38,22 @@ def test_write_prompt_sets_binding_limit_and_balances(zengine):
     rid = make_review(zengine)
     svc.write(Job("review", "t"), rid)
     first, second = (c[0] for c in model.calls)
-    assert "Umfang: 80–100 Wörter, Überschrift und Belege eingerechnet." in first and "verbindlich" in first
+    # 100 Wörter im Dokument: Belege werden dort länger, dem Modell (Platzhalter „[@KEY]“) also ≈ 100 / 1.13
+    assert "Umfang: 70–88 Wörter, Überschrift und Belege eingerechnet." in first and "verbindlich" in first
     assert "bisherigen Abschnitte" not in first
-    # Einleitung ~200 statt 100 Wörter: die Befunde bekommen nur noch 60 (Untergrenze) und den Stand mitgeteilt
-    assert "Umfang: 48–60 Wörter" in second
-    assert f"Die bisherigen Abschnitte haben {count_words(LONG)} Wörter; für den ganzen Text sind etwa 200" in second
+    # Einleitung ~180 statt 100 Wörter: die Befunde bekommen nur noch 60 (Untergrenze), umgerechnet mit dem gemessenen
+    # Verhältnis der Einleitung, und den Stand mitgeteilt
+    shown = svc.word_counter(rid)(LONG)
+    assert shown == count_display_words(LONG) == count_words(LONG) - 1  # „##“ zählt nicht („[@A]“ ist kein Schlüssel)
+    ratio = display_ratio(count_words(LONG), shown)
+    w = round(60 / ratio)
+    assert f"Umfang: {round(0.8 * w)}–{w} Wörter" in second
+    assert (f"Die bisherigen Abschnitte haben {count_words(LONG)} Wörter; für den ganzen Text sind etwa "
+            f"{round(200 / ratio)}") in second
 
     check = svc.get(rid)["state"]["check"]
-    assert check["planned_words"] == 200 and check["words"] == count_words(LONG) + 4
-    assert check["long_sections"] == [{"index": 0, "heading": "Einleitung", "words": count_words(LONG), "planned": 100}]
+    assert check["planned_words"] == 200 and check["words"] == shown + 3 and check["words_mode"] == "display"
+    assert check["long_sections"] == [{"index": 0, "heading": "Einleitung", "words": shown, "planned": 100}]
 
 
 def test_shorten_long_sections(zengine):
@@ -58,11 +65,13 @@ def test_shorten_long_sections(zengine):
     job = Job("review", "t")
     out = svc.shorten(job, rid)
     prompt = model.calls[0][0]
-    assert len(model.calls) == 1 and f"von {count_words(LONG)} auf höchstens 100 Wörter" in prompt and LONG in prompt
+    limit = round(100 / display_ratio(count_words(LONG), svc.word_counter(rid)(LONG)))  # 100 im Dokument
+    assert len(model.calls) == 1 and f"von {count_words(LONG)} auf höchstens {limit} Wörter" in prompt and LONG in prompt
     secs = svc.get(rid)["state"]["sections"]
     assert secs[0]["text"] == SHORT and secs[1]["text"] == "## Befunde\n\nKurz [@A]."
     assert out["sections"] == 1 and out["check"]["long_sections"] == []
-    assert job.message == f"Gekürzt: {count_words(LONG)} → {count_words(SHORT)} Wörter"
+    count = svc.word_counter(rid)
+    assert job.message == f"Gekürzt: {count(LONG)} → {count(SHORT)} Wörter"
 
     # Wird die Antwort nicht kürzer (oder bricht ab), bleibt der Abschnitt, wie er war
     zengine.store.update_review_state(rid, {**svc.get(rid)["state"], "sections": [{"heading": "Einleitung", "text": LONG}]})
@@ -83,3 +92,26 @@ def test_shorten_api(zengine, monkeypatch):
         assert r.status_code == 400 and "länger als geplant" in r.text
         assert c.post(f"/api/reviews/{rid}/shorten", headers=H, json={"sections": ["x"]}).status_code == 400
         assert c.get(f"/api/reviews/{rid}", headers=H).json()["state"].get("check") is None
+
+
+def test_words_counted_as_in_the_document(zengine, fake_zotero):
+    """Forschungsstand 9 in «Dübi schaut hin»: Zotivity zeigte 5234 Wörter, Word nach dem Export rund 5930 – gezählt
+    wurden die Platzhalter der Belege. Jetzt wie im angezeigten Text: Belege ausgeschrieben, ohne „##“."""
+    from test_indexing_search import build_library, run_index
+
+    build_library(fake_zotero)
+    run_index(zengine)
+    text = ("## Einleitung\n\nJugendliche nutzen Chatbots oft [@ITEMA001, S. 3; @ITEMB001]. "
+            "Müller [@ITEMA001] betont die Nähe.")
+    rid = make_review(zengine, [{"heading": "Einleitung", "text": text}])
+    zengine.store.put_review_docs(rid, [{"lib": "users/0", "item_key": k, "included": True} for k in ("ITEMA001", "ITEMB001")])
+    svc = service(zengine, Scripted(lambda p, params: ("", "STOP")))
+    count = svc.word_counter(rid)
+    shown = svc.render(rid, with_links=False, body_only=True)
+    assert "(Müller 2024, S. 3; Devlieghere 2018)" in shown and "Müller (2024) betont" in shown  # Name im Satz
+    assert count(text) == count_display_words(shown) > count_words(text) - 1
+    # „## “ zählt nicht, die Belege mit Autor, Jahr und Seite schon
+    assert count(text) == len("Einleitung Jugendliche nutzen Chatbots oft (Müller 2024, S. 3; Devlieghere 2018). "
+                              "Müller (2024) betont die Nähe.".split())
+    r = svc.get(rid)
+    assert r["section_words"] == [count(text)] and r["state"].get("check") is None

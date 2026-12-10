@@ -7,7 +7,7 @@ import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { btn, iconBtn, segmented, notice, spinner, numberInput, toggle, field, emptyState, multiSelect, paneProps, splitter } from '../ui/components.js';
 import { markdown } from '../core/markdown.js';
-import { fmtAgo, fmtInt, fmtNum, nTexts, nTextsDat, nIndexed } from '../core/util.js';
+import { fmtInt, fmtNum, fmtDateTime, createdTip, nTexts, nTextsDat, nIndexed } from '../core/util.js';
 import { navigate, viewHeader, openSourcePopover } from './shell.js';
 import { exportMenu, copyTarget } from './exports.js';
 import { coverageNotice } from './embedmodels.js';
@@ -93,7 +93,7 @@ async function openChat(id) {
   if (s.busy) return;
   const { messages } = await api.get(`/api/chats/${id}`);
   s.chatId = id;
-  s.messages = messages.map(m => m.role === 'user' ? { role: 'user', content: m.content }
+  s.messages = messages.map(m => m.role === 'user' ? { role: 'user', content: m.content, created_at: m.created_at }
     : { id: m.id, role: 'assistant', content: m.content, sources: m.sources || [], queries: (m.meta || {}).queries || [],
       errors: (m.meta || {}).error ? [{ message: m.meta.error }] : [], warnings: [], meta: m.meta || {}, done: true });
   const last = messages.filter(m => m.role === 'user').pop();
@@ -122,7 +122,7 @@ async function send() {
   if (input) input.value = '';  // Feld hat den Fokus – direkt leeren
   s.busy = true;
   s.stick = true;
-  s.messages.push({ role: 'user', content: question });
+  s.messages.push({ role: 'user', content: question, created_at: Date.now() / 1000 });
   const msg = { role: 'assistant', content: '', sources: [], queries: [], warnings: [], errors: [], status: t('Starte …'), meta: {}, done: false };
   s.messages.push(msg);
   update();
@@ -341,7 +341,7 @@ function chatList() {
     btn(t('Neue Frage'), { kind: 'primary', icon: 'plus', onClick: newChat }),
     h('div', { class: 'side-items' }, s.chats.length ? s.chats.map(c => h('div', {
       key: c.id, class: ['side-item', c.id === s.chatId && 'active'], role: 'button', tabindex: 0, onclick: () => openChat(c.id),
-    }, h('div', { class: 'side-item-text', title: c.title }, h('div', { class: 'side-item-title' }, c.title), h('div', { class: 'side-item-sub' }, fmtAgo(c.updated_at))),
+    }, h('div', { class: 'side-item-text', title: `${c.title}\n${createdTip(c.created_at, c.updated_at)}` }, h('div', { class: 'side-item-title' }, c.title), h('div', { class: 'side-item-sub' }, fmtDateTime(c.created_at))),
     iconBtn('trash', t('Löschen'), async e => {
       e.stopPropagation();
       if (!await confirmDialog(t('Frage löschen?'), t('„{name}“ wird aus dem Verlauf entfernt.', { name: c.title }), { ok: t('Löschen'), danger: true })) return;
@@ -480,7 +480,8 @@ function conversation() {
   // Deckt das aktive Embedding-Modell die Korpora nur teilweise ab (z. B. nach einem Modellwechsel)?
   const coverage = coverageNotice(corpora);
   const body = s.messages.length ? s.messages.map((m, i) => m.role === 'user'
-    ? h('div', { class: 'msg user', key: 'm' + i }, h('div', { class: 'bubble' }, m.content))
+    ? h('div', { class: 'msg user', key: 'm' + i }, h('div', { class: 'bubble' }, m.content),
+      m.created_at ? h('div', { class: 'msg-time' }, fmtDateTime(m.created_at)) : null)
     : assistantMessage(m, i))
     : h('div', { class: 'ask-empty' },
       emptyState('chat', t('Was möchtest du in deiner Bibliothek nachschlagen?'),
