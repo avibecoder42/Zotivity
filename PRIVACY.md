@@ -1,6 +1,6 @@
 # Privacy in Zotivity
 
-As of version 1.3.5, 3 December 2026 · [Deutsch](PRIVACY.de.md)
+As of version 1.3.6, 10 December 2026 · [Deutsch](PRIVACY.de.md)
 
 Zotivity runs on your computer. There is no Zotivity account, no usage statistics, no crash reports and no
 advertising. Settings, index, knowledge corpora, chats, literature reviews and searches are kept in Zotivity's data
@@ -9,7 +9,8 @@ store (Windows: Credential Manager).
 
 For the cost estimate, Zotivity keeps only numbers per call of a language or embedding model in `usage.sqlite3` in
 the data folder: time, provider, model, kind of task, effort, number of tokens and estimated costs – no questions,
-texts or answers. The file does not leave your computer.
+texts or answers. The file does not leave your computer, except in a backup that you write to a folder of your
+choice yourself (see below).
 
 ## Connections you choose
 
@@ -38,9 +39,13 @@ each service apply to the data you send there.
   run without further confirmation. The caption, text of the page and – for models that understand images – an image
   of the figure are sent to the chosen language model.
 - **Citation styles from zotero.org:** only when you fetch a style in the CSL editor.
-- **Backup to a folder of your choice:** only if you choose a folder under Settings → Index. If it is a synchronised
-  folder (e.g. switchdrive or OneDrive), that program uploads the backup to its cloud. API keys are never in the
-  backup.
+- **Backup to a folder of your choice:** only if you choose a folder under Settings → Program & data or click
+  "Back up now". The ZIP file contains the index (with full-text passages), projects, chats, literature reviews,
+  searches, the cost history (`usage.sqlite3`), settings and your own citation styles, plus in its manifest the name
+  of the computer, the user folder and the names of the providers for which a key is stored. If the folder is a
+  synchronised folder (e.g. switchdrive or OneDrive), that program uploads the backup to its cloud. API keys are
+  never in the backup. When you import a backup, Zotivity keeps a safety copy of the previous data in the data
+  folder.
 
 ## Connections Zotivity makes on its own: update check and model info
 

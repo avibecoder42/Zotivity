@@ -2,6 +2,38 @@
 
 All notable changes, newest first.
 
+## 1.3.6 – 2026-12-10
+
+### Added
+- **Back up all data as a ZIP file and import it** (Settings → Program & data → Backup). One file
+  "Zotivity-Sicherung-date-time.zip" holds the index, projects, corpora, chats, literature reviews, evaluation sheets,
+  database searches, the cost history, settings and your own citation styles, with checksums. Automatically daily or
+  weekly, or with "Back up now"; the two newest are kept (earlier backup folders count too). Before every backup
+  Zotivity checks the free space; if it is only enough without the older backup, that one goes first, otherwise the
+  backup stops with the space needed – an automatic backup is skipped and reported on the start page. "Import backup
+  …" (also for earlier backup folders) warns that all current data will be replaced, first saves a safety copy of
+  the current data (it can undo the import), checks the backup and restarts; the files are only swapped at start-up,
+  and if that fails the current data stays. On a new computer, configured folders are looked up under the new user
+  folder and a report lists what is still missing (API keys, model file, Zotero access, plugin). Backups from a newer
+  version are rejected. The card moved from Index to Program & data; Index keeps only its internal index backup.
+- **Items from Zotero without a corpus:** if "Index selected items" includes items that are in no knowledge corpus,
+  Zotivity asks where they belong – pick a corpus (the items are added to it), create a new one, or index without a
+  corpus. The message in Zotero names the corpora the items are in.
+- **Date and time of creation** for chats and literature reviews in the lists (tooltip: last change), the time of
+  each question in the chat, and "Literature review created on" in the search-method appendix; Word exports carry the
+  creation date in the document properties.
+
+### Changed
+- **Literature review: words are counted as in the document** – with citations written out ("(Müller et al. 2020,
+  p. 3)") and headings, without the bibliography – in the outline, the check, "Shorten" and the target length. Before,
+  the placeholders `[@KEY, p. 3]` were counted, and Word showed about 10–15 % more. The language model still gets its
+  limit in its own words, converted with the ratio measured in the sections already written.
+
+### Fixed
+- **"Index selected items" in Zotero started a run over all corpora** (e.g. 187 texts for one selected item). It now
+  indexes exactly the selected items. The Zotero plugin 1.3.6 sends the items in one request; the setup marks older
+  plugins as outdated.
+
 ## 1.3.5 – 2026-12-03
 
 ### Added

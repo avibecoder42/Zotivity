@@ -378,8 +378,10 @@ endgültige Text bleiben deine Arbeit (siehe [die Gefahr des Deskilling](#werkze
   [Datenschutzerklärung](PRIVACY.de.md).
 - **Kosten (Schätzung)** rechnet Zotivity auf dem Computer aus den Token, die die Anbieter melden; `usage.sqlite3` im
   Datenordner hält je Aufruf nur Zahlen fest (Zeit, Modell, Token, geschätzte Kosten), keine Texte.
-- **Sicherungen** bleiben auf dem Computer, ausser du wählst unter Einstellungen → Index einen Ordner (z. B.
-  switchdrive): Dann kommen Index, Recherchen, Einstellungen und eigene Zitierstile dorthin, API-Schlüssel nie.
+- **Sicherungen** bleiben auf dem Computer, ausser du wählst unter Einstellungen → Programm & Daten einen Ordner
+  (z. B. switchdrive): Dann kommt eine ZIP-Datei mit Index, Recherchen, Kostenverlauf, Einstellungen und eigenen
+  Zitierstilen dorthin (die zwei neuesten bleiben), API-Schlüssel nie. Dieselbe Seite importiert eine solche Datei,
+  etwa auf einem neuen Computer.
 - **Abbildungen** (optional): Bildunterschrift, Text der Seite und – für Modelle, die Bilder verstehen – ein Bild
   der Abbildung gehen nur an das gewählte Sprachmodell, wenn du «Beschreiben» wählst (auch «Abbildung beschreiben und
   neu antworten» unter «Fragen») oder «Nach jedem Indexieren automatisch beschreiben» einschaltest.

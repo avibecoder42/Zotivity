@@ -363,8 +363,9 @@ work (see [the risk of deskilling](#use-it-as-a-tool--the-risk-of-deskilling)).
   under Settings → Language models. Details: [privacy policy](PRIVACY.md).
 - **Costs (estimate)** are calculated on your computer from the tokens the providers report; `usage.sqlite3` in the
   data folder keeps only numbers per call (time, model, tokens, estimated costs), no texts.
-- **Backups** stay on your computer unless you choose a folder under Settings → Index (e.g. switchdrive): then
-  index, database searches, settings and own citation styles are copied there; API keys never are.
+- **Backups** stay on your computer unless you choose a folder under Settings → Program & data (e.g. switchdrive):
+  then a ZIP file with index, database searches, cost history, settings and own citation styles goes there (the two
+  newest are kept); API keys never do. The same page imports such a file, e.g. on a new computer.
 - **Figures** (optional): the caption, page text and, for models that understand images, an image of the figure go
   to the chosen language model only when you choose "Describe" (also "Describe the figure and answer again" under
   Ask) or turn on "Describe automatically after each indexing run".

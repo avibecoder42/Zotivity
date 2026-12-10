@@ -1,6 +1,6 @@
 # Datenschutz bei Zotivity
 
-Stand: Version 1.3.5, 3. Dezember 2026 · [English](PRIVACY.md)
+Stand: Version 1.3.6, 10. Dezember 2026 · [English](PRIVACY.md)
 
 Zotivity läuft auf deinem Computer. Es gibt kein Konto bei Zotivity, keine Nutzungsstatistik, keine Absturzberichte
 und keine Werbung. Einstellungen, Index, Wissenskorpora, Chats, Forschungsstände und Recherchen liegen im
@@ -9,7 +9,8 @@ Schlüsselspeicher des Betriebssystems (Windows: Anmeldeinformationsverwaltung).
 
 Für die Kostenschätzung hält Zotivity in `usage.sqlite3` im Datenordner je Aufruf eines Sprach- oder
 Embedding-Modells nur Zahlen fest: Zeit, Anbieter, Modell, Art der Aufgabe, Denktiefe, Anzahl Token und geschätzte
-Kosten – keine Fragen, Texte oder Antworten. Die Datei verlässt den Computer nicht.
+Kosten – keine Fragen, Texte oder Antworten. Die Datei verlässt den Computer nicht, ausser in einer Sicherung, die du
+selbst in einen Ordner deiner Wahl schreibst (siehe unten).
 
 ## Verbindungen, die du selbst wählst
 
@@ -39,9 +40,13 @@ jeweiligen Dienst gelten dessen Bedingungen und Datenschutzerklärung.
   dann nach jedem Indexierlauf ohne weitere Rückfrage. Dabei gehen Bildunterschrift, Text der Seite und – für Modelle,
   die Bilder verstehen – ein Bild der Abbildung an das gewählte Sprachmodell.
 - **Zitierstile von zotero.org:** nur, wenn du im CSL-Editor einen Stil holst.
-- **Sicherung in einen eigenen Ordner:** nur, wenn du unter Einstellungen → Index einen Ordner wählst. Liegt er in
-  einem synchronisierten Ordner (z. B. switchdrive oder OneDrive), lädt dessen Programm die Sicherung in seine
-  Cloud. API-Schlüssel sind nie in der Sicherung.
+- **Sicherung in einen eigenen Ordner:** nur, wenn du unter Einstellungen → Programm & Daten einen Ordner wählst
+  oder «Jetzt sichern» klickst. Die ZIP-Datei enthält Index (mit Volltextabschnitten), Projekte, Chats,
+  Forschungsstände, Recherchen, den Kostenverlauf (`usage.sqlite3`), Einstellungen und eigene Zitierstile, dazu im
+  Manifest den Namen des Computers, den Benutzerordner und die Namen der Anbieter, für die ein Schlüssel gespeichert
+  ist. Liegt der Ordner in einem synchronisierten Ordner (z. B. switchdrive oder OneDrive), lädt dessen Programm die
+  Sicherung in seine Cloud. API-Schlüssel sind nie in der Sicherung. Beim Import einer Sicherung legt Zotivity eine
+  Sicherheitskopie der bisherigen Daten im Datenordner an.
 
 ## Verbindungen, die Zotivity von sich aus aufbaut: Update-Prüfung und Modell-Infos
 
