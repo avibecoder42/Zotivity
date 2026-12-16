@@ -520,7 +520,7 @@ Ein Blatt gilt für alle Forschungsstände. Es merkt sich, aus welcher Fassung d
 
 Aus allen Blättern entsteht eine **thematische Gliederung** (nicht Text für Text). Überschriften, Fokus, Wortzahl und zugeordnete Texte lassen sich anpassen, Abschnitte hinzufügen, verschieben und entfernen. Danach werden die Abschnitte nacheinander geschrieben; jede Aussage wird mit dem Text belegt, aus dem sie stammt. Ist der Text geschrieben, wechselt Zotivity zu **Prüfen** und zeigt ihn dort.
 
-**Länge:** Die Ziel-Länge meint den Text wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen („(Müller et al. 2020, S. 3)“) – Literaturverzeichnis und der Anhang „Methode der Literatursuche“ kommen dazu (die Wortzählung von Word zählt sie mit). So zählt Zotivity auch in der Gliederung, in der Prüfung und beim Kürzen; die Zahl stimmt mit Word überein, solange der Zitierstil Autor und Jahr nennt (mit einem Nummernstil wird der Text in Word etwas kürzer). Das Sprachmodell schreibt Belege als kurze Platzhalter; Zotivity rechnet seine Vorgabe deshalb um. Die Gliederung verteilt die Ziel-Länge auf die Abschnitte; jeder Abschnitt erhält seine Wortzahl als verbindliche Obergrenze. Sprachmodelle schreiben trotzdem oft länger. Wird ein Abschnitt zu lang, bekommen die folgenden entsprechend weniger Platz (höchstens bis auf 60 % ihrer geplanten Länge). In der Gliederung steht neben jeder Wortzahl, wie viele Wörter tatsächlich geschrieben wurden.
+**Länge:** Die Ziel-Länge meint den Text wie im fertigen Dokument: mit Überschriften und ausgeschriebenen Belegen („(Müller et al. 2020, S. 3)“) – Vermerk, Inhaltsverzeichnis, Literaturverzeichnis und der Anhang „Methode der Literatursuche“ kommen dazu (die Wortzählung von Word zählt sie mit). So zählt Zotivity auch in der Gliederung, in der Prüfung und beim Kürzen; die Zahl stimmt mit Word überein, solange der Zitierstil Autor und Jahr nennt (mit einem Nummernstil wird der Text in Word etwas kürzer). Das Sprachmodell schreibt Belege als kurze Platzhalter; Zotivity rechnet seine Vorgabe deshalb um. Die Gliederung verteilt die Ziel-Länge auf die Abschnitte; jeder Abschnitt erhält seine Wortzahl als verbindliche Obergrenze. Sprachmodelle schreiben trotzdem oft länger. Wird ein Abschnitt zu lang, bekommen die folgenden entsprechend weniger Platz (höchstens bis auf 60 % ihrer geplanten Länge). In der Gliederung steht neben jeder Wortzahl, wie viele Wörter tatsächlich geschrieben wurden.
 
 Bricht der Anbieter einen Abschnitt vorzeitig ab – beim Längenlimit (bei Gemini zählen die Denk-Token mit) oder weil die Ausgabe eine längere Passage wörtlich wiedergab (eine Sperre von Gemini) –, schreibt Zotivity ihn sofort ein zweites Mal: mit mehr Platz bzw. mit der Vorgabe, kürzer wörtlich zu zitieren. Einen einzelnen Abschnitt neu schreiben lassen Sie über das Stift-Symbol in der Gliederung; die übrigen Abschnitte bleiben dabei unverändert.
 
@@ -541,6 +541,17 @@ Ein Klick auf einen Beleg im Text öffnet eine kleine Auswahl: **In Zotero anzei
 Antworten, Textstellen und Forschungsstände lassen sich kopieren und exportieren. Belege und Literaturverzeichnis stammen aus Zotero, damit sie dort weiter bearbeitbar bleiben.
 
 ### Word (.docx)
+
+Antworten und Forschungsstände haben in Word:
+
+- **nummerierte Überschriften** (1, 1.1, 1.1.1) mit den Formatvorlagen *Überschrift 1–3*. Word nummeriert selbst, also auch Überschriften, die Sie später einfügen.
+- ein **Inhaltsverzeichnis** mit Seitenzahlen (Word-Verzeichnis, ab zwei Überschriften).
+- die **Seitenzahl** rechts unten auf jeder Seite.
+- unter dem Titel gelb unterlegt den Vermerk **„Erstellt mit Zotivity (Modell), Status: nur maschinell, ungeprüft.“** Er nennt das Hauptmodell, das den Text geschrieben hat, bei mehreren alle. Bei Forschungsständen, die vor Version 1.3.7 geschrieben wurden, ist das Modell nicht gespeichert; dort steht das aktuell eingestellte Hauptmodell. Löschen oder ändern Sie den Vermerk, wenn Sie den Text geprüft haben.
+
+Exportierte Textstellen und Literaturlisten schreibt kein Sprachmodell; sie haben nur die Seitenzahlen.
+
+Beim ersten Öffnen fragt Word, ob es die **Felder aktualisieren** soll. Mit **Ja** stimmen die Seitenzahlen im Inhaltsverzeichnis genau; mit **Nein** bleiben geschätzte Zahlen stehen, die um eine Seite abweichen können. Nach dem Speichern in Word fragt es nicht mehr. Wenn sich der Text ändert: ins Inhaltsverzeichnis klicken und **F9** drücken.
 
 Jeder Beleg ist ein **Zotero-Feld**, das Literaturverzeichnis ebenfalls – genau so, als hätten Sie die Belege mit dem Zotero-Plugin für Word eingefügt. Nach dem Öffnen in Word:
 

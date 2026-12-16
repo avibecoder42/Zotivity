@@ -47,7 +47,8 @@ def test_answer_as_word_with_zotero_fields(client):
     z = zipfile.ZipFile(io.BytesIO(data))
     doc = z.read("word/document.xml").decode()
     minidom.parseString(doc)  # gültiges XML
-    assert doc.count('w:fldCharType="begin"') == 4  # drei Belege + Literaturverzeichnis
+    # drei Belege + Literaturverzeichnis, dazu das Inhaltsverzeichnis mit den Seiten seiner zwei Einträge
+    assert doc.count('w:fldCharType="begin"') == 4 + 3 == doc.count('w:fldCharType="end"')
     code = "".join(re.findall(r"<w:instrText[^>]*>(.*?)</w:instrText>", doc))
     code = code.replace("&quot;", '"').replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
     first = re.search(r"ADDIN ZOTERO_ITEM CSL_CITATION (\{.*?\})\s+ADDIN", code).group(1)
@@ -163,3 +164,100 @@ def test_review_export_formulas_and_named_authors(client):
     # Anzeige im Programm (und Notiz in Zotero) aus derselben Aufbereitung
     shown = client.get(f"/api/reviews/{rid}/text").json()["markdown"]
     assert "Müller ([2024, p. 2](#cite-0)) found an effect (β = .35, I² > 98%)" in shown
+
+
+def _word(client, kind, mid) -> dict[str, str]:
+    z = zipfile.ZipFile(io.BytesIO(_get(client, kind, mid, "docx").content))
+    files = {n: z.read(n).decode() for n in z.namelist()}
+    for content in files.values():
+        minidom.parseString(content)
+    return files
+
+
+def _paras(xml: str) -> list[tuple[str, str]]:
+    """(Format, sichtbarer Text) je Absatz; Tabulatoren als |."""
+    out = []
+    for p in re.findall(r"<w:p>.*?</w:p>", xml, re.S):
+        style = re.search(r'<w:pStyle w:val="([^"]+)"', p)
+        text = "".join("|" if tab else t for tab, t in re.findall(r"(<w:tab/>)|<w:t [^>]*>([^<]*)</w:t>", p))
+        out.append((style.group(1) if style else "", text))
+    return out
+
+
+def test_word_has_numbers_contents_page_numbers_and_notice(client):
+    """Forschungsstand in Word: Vermerk mit dem Modell unter dem Titel (gelb), Inhaltsverzeichnis als Word-Feld,
+    Überschriften mit Word-Nummern (von Hand gesetzte fallen weg), Seitenzahl rechts unten."""
+    engine = client.app.state.engine
+    state = {"step": "written", "language": "de", "outline": {"title": "Chatbots"}, "sections": [
+        {"text": "## 1. Einleitung\n\nText [@ITEMA001, S. 2].", "models": ["modell-a"]},
+        {"text": "## 2. Befunde\n\n### 2.1 Nutzung\n\nText.\n\n### 2.2 Wirkung\n\n" + "Wort " * 900, "models": ["modell-a"]},
+        {"text": "## 3. 2024 im Rückblick\n\nText.", "models": ["modell-a", "modell-b"]}]}
+    rid = engine.store.create_review("Chatbots", "Frage?", state)
+    engine.store.put_review_docs(rid, [{"lib": "users/0", "item_key": "ITEMA001", "included": True}])
+    files = _word(client, "review", rid)
+    doc = files["word/document.xml"]
+    paras = _paras(doc)
+    notice = "Erstellt mit Zotivity (modell-a, modell-b), Status: nur maschinell, ungeprüft."
+    assert paras[:3] == [("Title", "Chatbots"), ("", notice), ("TOCHeading", "Inhaltsverzeichnis")]
+    assert re.search(r'<w:highlight w:val="yellow"/></w:rPr><w:t [^>]*>' + re.escape(notice), doc)
+    toc = [(s, t.split("|")) for s, t in paras if re.fullmatch(r"TOC\d", s)]
+    assert [(s, n, t) for s, (n, t, _) in toc] == [
+        ("TOC1", "1", "Einleitung"), ("TOC1", "2", "Befunde"), ("TOC2", "2.1", "Nutzung"), ("TOC2", "2.2", "Wirkung"),
+        ("TOC1", "3", "2024 im Rückblick"), ("TOC1", "4", "Literatur"), ("TOC1", "5", "Anhang: Methode der Literatursuche")]
+    pages = [int(p) for _, (_, _, p) in toc]
+    assert pages[:4] == [1, 1, 1, 1] and pages == sorted(pages) and pages[4] > 1  # geschätzt, bis Word aktualisiert
+    assert r' TOC \o "1-3" \h \z \u ' in doc.replace("&quot;", '"')
+    headings = [(s, t) for s, t in paras if s.startswith("Heading")]
+    assert headings == [(s.replace("TOC", "Heading"), t) for s, (_, t, _) in toc]  # ohne Nummer im Text
+    marks = re.findall(r'<w:bookmarkStart w:id="\d+" w:name="([^"]+)"/>', doc)
+    assert len(marks) == len(toc) and marks == re.findall(r'w:anchor="([^"]+)"', doc)
+    assert files["word/styles.xml"].count("<w:numPr>") == 3 and 'w:pStyle w:val="Heading1"' in files["word/numbering.xml"]
+    assert '<w:updateFields w:val="true"/>' in files["word/settings.xml"]
+    footer = files["word/footer1.xml"]
+    assert " PAGE " in footer and 'w:pStyle w:val="Footer"' in footer
+    assert re.search(r'w:styleId="Footer">.*?<w:jc w:val="right"/>', files["word/styles.xml"], re.S)
+    rel = re.search(r'<w:footerReference w:type="default" r:id="(\w+)"', doc).group(1)
+    assert re.search(rf'Id="{rel}" Type="[^"]+/footer" Target="footer1.xml"', files["word/_rels/document.xml.rels"])
+
+
+def test_word_notice_names_the_model_of_the_answer(client):
+    """Antworten nennen das Modell, das geantwortet hat; fehlt die Angabe, das eingestellte Hauptmodell. Textstellen und
+    Literaturlisten schreibt kein Sprachmodell: nur Seitenzahlen, ohne Vermerk, Nummern und Verzeichnis."""
+    engine = client.app.state.engine
+    chat = engine.store.create_chat("Frage?")
+    engine.store.add_chat_message(chat, "user", "Frage?")
+    plain = engine.store.add_chat_message(chat, "assistant", "Nur ein Satz.", meta={"model": "modell-x"})
+    files = _word(client, "answer", plain)
+    assert _paras(files["word/document.xml"]) == [
+        ("Title", "Frage?"), ("", "Erstellt mit Zotivity (modell-x), Status: nur maschinell, ungeprüft."), ("", "Nur ein Satz.")]
+    assert "numPr" not in files["word/styles.xml"] and "updateFields" not in files["word/settings.xml"]
+    mid = _message(engine)
+    assert f"Erstellt mit Zotivity ({engine.settings.llm.model})" in _word(client, "answer", mid)["word/document.xml"]
+    files = _word(client, "sources", mid)
+    doc = files["word/document.xml"]
+    assert "Erstellt mit" not in doc and "PAGEREF" not in doc and "numPr" not in files["word/styles.xml"]
+    assert ("Heading1", "[1] Müller 2024 – Chatbots als Gesprächspartner") in _paras(doc) and " PAGE " in files["word/footer1.xml"]
+
+
+def test_heading_numbers_are_only_removed_when_they_count():
+    from zotivity.exporting import blocks, strip_heading_numbers
+
+    def cleaned(md: str) -> list[str]:
+        heads = [b for b in blocks(md) if b.kind == "heading"]
+        strip_heading_numbers(heads)
+        return [b.text for b in heads]
+
+    assert cleaned("## 1 Einleitung\n## 2 Befunde\n### 2.1 Nutzung\n## 4 Schluss") == \
+        ["Einleitung", "Befunde", "Nutzung", "Schluss"]
+    assert cleaned("## Einleitung\n## 3 Thesen\n## 2024 im Rückblick") == ["Einleitung", "3 Thesen", "2024 im Rückblick"]
+    assert cleaned("## 12 Monate danach") == ["12 Monate danach"] and cleaned("## 1. Befund") == ["Befund"]
+
+
+def test_skipped_heading_levels_are_closed(client):
+    """# → ### ergäbe in Word „1.0.1“."""
+    engine = client.app.state.engine
+    chat = engine.store.create_chat("Frage?")
+    mid = engine.store.add_chat_message(chat, "assistant", "# A\n\n### B\n\n### C\n\n# D", meta={"model": "m"})
+    paras = _paras(_word(client, "answer", mid)["word/document.xml"])
+    assert [(s, t.rsplit("|", 1)[0]) for s, t in paras if re.fullmatch(r"TOC\d", s)] == \
+        [("TOC1", "1|A"), ("TOC2", "1.1|B"), ("TOC2", "1.2|C"), ("TOC1", "2|D")]

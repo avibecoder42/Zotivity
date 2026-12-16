@@ -2,6 +2,17 @@
 
 All notable changes, newest first.
 
+## 1.3.7 – unreleased
+
+### Added
+- **Word export of answers and literature reviews:** numbered headings (Word's own numbering, linked to the heading
+  styles; numbers the model wrote into headings are removed), a Word table of contents with page numbers, and below the
+  title, highlighted in yellow, the notice "Created with Zotivity (model), status: machine-generated only, not
+  reviewed." in the language of the document. Every Word export now has the page number at the bottom right. The page
+  numbers in the table of contents are estimated; Word offers to update them when the file is opened.
+- Literature reviews record which main model wrote or shortened each section (for the notice; reviews written earlier
+  name the main model currently set).
+
 ## 1.3.6 – 2026-12-10
 
 ### Added

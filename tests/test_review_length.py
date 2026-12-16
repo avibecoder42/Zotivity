@@ -51,13 +51,15 @@ def test_write_prompt_sets_binding_limit_and_balances(zengine):
     assert (f"Die bisherigen Abschnitte haben {count_words(LONG)} Wörter; für den ganzen Text sind etwa "
             f"{round(200 / ratio)}") in second
 
+    # Wer geschrieben hat, steht am Abschnitt (Vermerk im Word-Export)
+    assert [s["models"] for s in svc.get(rid)["state"]["sections"]] == [[model.model]] * 2
     check = svc.get(rid)["state"]["check"]
     assert check["planned_words"] == 200 and check["words"] == shown + 3 and check["words_mode"] == "display"
     assert check["long_sections"] == [{"index": 0, "heading": "Einleitung", "words": shown, "planned": 100}]
 
 
 def test_shorten_long_sections(zengine):
-    rid = make_review(zengine, [{"heading": "Einleitung", "text": LONG},
+    rid = make_review(zengine, [{"heading": "Einleitung", "text": LONG, "models": ["frueheres-modell"]},
                                 {"heading": "Befunde", "text": "## Befunde\n\nKurz [@A]."}])
     # Das Modell lässt die Überschrift weg – sie kommt wieder davor
     model = Scripted(lambda p, params: ("Jugendliche nutzen Chatbots häufig [@A, S. 2].", "STOP"))
@@ -69,6 +71,7 @@ def test_shorten_long_sections(zengine):
     assert len(model.calls) == 1 and f"von {count_words(LONG)} auf höchstens {limit} Wörter" in prompt and LONG in prompt
     secs = svc.get(rid)["state"]["sections"]
     assert secs[0]["text"] == SHORT and secs[1]["text"] == "## Befunde\n\nKurz [@A]."
+    assert secs[0]["models"] == ["frueheres-modell", model.model] and "models" not in secs[1]
     assert out["sections"] == 1 and out["check"]["long_sections"] == []
     count = svc.word_counter(rid)
     assert job.message == f"Gekürzt: {count(LONG)} → {count(SHORT)} Wörter"

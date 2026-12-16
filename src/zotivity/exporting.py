@@ -2,7 +2,8 @@
 
 Word (.docx): Belege und Literaturverzeichnis sind Zotero-Felder (ADDIN ZOTERO_ITEM CSL_CITATION / ZOTERO_BIBL)
 mit den Dokumenteinstellungen von Zotero – das Zotero-Word-Plugin erkennt sie, „Refresh“ formatiert sie im
-gewählten Zitierstil, und Belege lassen sich wie selbst eingefügte bearbeiten.
+gewählten Zitierstil, und Belege lassen sich wie selbst eingefügte bearbeiten. Antworten und Forschungsstände haben
+nummerierte Überschriften, ein Inhaltsverzeichnis (Word-Feld) und unter dem Titel einen Vermerk mit dem Modell.
 LaTeX (.tex): \\parencite-Belege und die BibTeX-Daten aus Zotero in einer filecontents-Umgebung – eine Datei,
 direkt mit biblatex/biber übersetzbar; die .bib lässt sich auch in Zotero importieren.
 
@@ -17,6 +18,7 @@ import html
 import io
 import json
 import logging
+import math
 import re
 import secrets
 import time
@@ -35,6 +37,13 @@ CSL_SCHEMA = "https://github.com/citation-style-language/schema/raw/master/csl-c
 LOCALES = {"de": "de-DE", "en": "en-US", "fr": "fr-FR", "it": "it-IT", "es": "es-ES"}
 PAGE = {"de": "S.", "en": "p.", "fr": "p.", "it": "p.", "es": "p."}
 BIB_HEADING = {"de": "Literatur", "en": "References", "fr": "Bibliographie", "it": "Bibliografia", "es": "Referencias"}
+TOC_HEADING = {"de": "Inhaltsverzeichnis", "en": "Contents", "fr": "Table des matières", "it": "Indice", "es": "Índice"}
+# Vermerk unter dem Titel von Word-Dokumenten, die ein Sprachmodell geschrieben hat
+NOTICE = {"de": "Erstellt mit Zotivity ({model}), Status: nur maschinell, ungeprüft.",
+          "en": "Created with Zotivity ({model}), status: machine-generated only, not reviewed.",
+          "fr": "Créé avec Zotivity ({model}), statut : généré par machine uniquement, non vérifié.",
+          "it": "Creato con Zotivity ({model}), stato: solo generato automaticamente, non verificato.",
+          "es": "Creado con Zotivity ({model}), estado: solo generado automáticamente, sin revisar."}
 
 # ------------------------------------------------------------------------------------------- Modell
 
@@ -56,6 +65,7 @@ class Document:
     appendix: str = ""  # Markdown ohne Belege (z. B. Methode der Literatursuche)
     language: str = "de"
     created: float | None = None  # Erstellung von Frage bzw. Forschungsstand (Eigenschaften der Word-Datei)
+    model: str = ""  # Hauptmodell, das den Text geschrieben hat; leer: kein Text eines Sprachmodells
 
     def add_cite(self, items: list[CiteItem]) -> str:
         self.cites.append(items)
@@ -96,7 +106,8 @@ def answer_document(engine: Engine, message_id: int, language: str) -> Document:
     """Antwort aus einem Chat: [n] → Beleg auf Textstelle n (Eintrag + Seite)."""
     msg, question = _message(engine, message_id)
     sources = {s["n"]: s for s in msg.get("sources") or []}
-    doc = Document(title=question or "Zotivity", markdown="", language=language, created=msg.get("created_at"))
+    doc = Document(title=question or "Zotivity", markdown="", language=language, created=msg.get("created_at"),
+                   model=json.loads(msg.get("meta") or "{}").get("model") or engine.settings.llm.model)
 
     def repl(m: re.Match) -> str:
         items, seen = [], set()
@@ -141,8 +152,11 @@ def review_document(engine: Engine, review_id: int, language: str) -> Document:
     state = review["state"]
     docs = {d["item_key"]: d for d in engine.store.review_docs(review_id)}
     data = svc._items((d["lib"], d["item_key"]) for d in docs.values())
+    # Modelle der Abschnitte; vor 1.3.7 geschriebene haben keine Angabe – dann das eingestellte Hauptmodell
+    models = dict.fromkeys(m for s in state.get("sections") or [] for m in s.get("models") or [])
     doc = Document(title=(state.get("outline") or {}).get("title") or review["title"], markdown="",
-                   language=state.get("language") or language, created=review.get("created_at"))
+                   language=state.get("language") or language, created=review.get("created_at"),
+                   model=", ".join(models) or engine.settings.llm.model)
 
     def repl(m: re.Match) -> str:
         items = [CiteItem(docs[k]["lib"], k, page) for k, page in parse_citation(m.group(1)) if k in docs]
@@ -734,6 +748,9 @@ def to_latex(doc: Document, cit: Citations) -> str:
 
 # -- Word -------------------------------------------------------------------------------------
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+TEXT_WIDTH = 9072  # Breite des Satzspiegels in Twips (A4 mit 2,5 cm Rand links und rechts)
 
 
 def _run(text: str, fmt: dict | None = None) -> str:
@@ -745,6 +762,8 @@ def _run(text: str, fmt: dict | None = None) -> str:
         props += "<w:i/>"
     if fmt.get("code"):
         props += '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>'
+    if fmt.get("highlight"):
+        props += f'<w:highlight w:val="{fmt["highlight"]}"/>'
     rpr = f"<w:rPr>{props}</w:rPr>" if props else ""
     return f'<w:r>{rpr}<w:t xml:space="preserve">{xesc(text)}</w:t></w:r>'
 
@@ -763,6 +782,85 @@ def _para(content: str, style: str | None = None) -> str:
     return f"<w:p>{ppr}{content}</w:p>"
 
 
+_HEADING_NUMBER = re.compile(r"^(\d{1,2}(?:\.\d{1,2})*)([.)]?)\s+(?=\S)")
+
+
+def strip_heading_numbers(headings: list[Block]) -> None:
+    """Von Hand (oder vom Modell) gesetzte Nummern aus den Überschriften nehmen, denn Word nummeriert sie selbst. Als
+    Nummern gelten sie nur, wenn alle Überschriften derselben Gruppe aufsteigend nummeriert sind – „2024 im Rückblick“
+    oder „3 Thesen“ bleiben stehen."""
+    groups: dict[tuple, list[Block]] = {}
+    path: dict[int, int] = {}
+    for i, b in enumerate(headings):
+        path = {level: at for level, at in path.items() if level < b.level}
+        groups.setdefault((b.level, *path.values()), []).append(b)
+        path[b.level] = i
+    for group in groups.values():
+        found = [_HEADING_NUMBER.match(b.text) for b in group]
+        if not all(found):
+            continue
+        last = [int(m.group(1).rsplit(".", 1)[-1]) for m in found]
+        if len(group) == 1:  # „1. Einleitung“, „2.1 Methoden“
+            ok = "." in found[0].group(1) or (last[0] == 1 and found[0].group(2))
+        else:
+            ok = all(a < b for a, b in zip(last, last[1:]))
+        if ok:
+            for b, m in zip(group, found):
+                b.text = b.text[m.end():]
+
+
+class _PageEstimate:
+    """Geschätzter Seitenumbruch: Zahlen für das Inhaltsverzeichnis, bis Word es beim Öffnen aktualisiert (und für
+    Programme, die das nicht tun). Schriftgrösse und Abstände wie in _styles_xml; die mittlere Zeichenbreite ist an Word
+    abgestimmt (deutscher und englischer Text über 20 Seiten: höchstens eine Seite daneben)."""
+    HEIGHT = 714.0  # Punkte: A4 abzüglich der Ränder oben und unten
+    CHAR = 0.42  # mittlere Zeichenbreite im Verhältnis zur Schriftgrösse
+
+    def __init__(self):
+        self.page, self.used, self.after = 1, 0.0, 0.0
+
+    def add(self, text: str, size: float = 11, before: float = 0, after: float = 8, indent: float = 0,
+            bold: bool = False, keep: bool = False) -> int:
+        """Einen Absatz setzen → Seite, auf der er beginnt."""
+        per_line = (TEXT_WIDTH / 20 - indent) / (size * self.CHAR * (1.03 if bold else 1))
+        lines, height = max(1, math.ceil(len(text) / per_line)), size * 1.2207 * 1.15
+        gap = max(before, self.after) if self.used else 0.0
+        need = lines * height if keep else min(lines, 2) * height  # Absatzkontrolle: zwei Zeilen zusammen
+        if self.used + gap + need + (2 * 15.4 + 8 if keep else 0) > self.HEIGHT:
+            self.page, self.used, gap = self.page + 1, 0.0, 0.0
+        start = self.page
+        self.used += gap
+        for _ in range(lines):
+            if self.used + height > self.HEIGHT:
+                self.page, self.used = self.page + 1, 0.0
+            self.used += height
+        self.after = after
+        return start
+
+
+def _toc_mark(index: int) -> str:
+    return f"_Toc{index + 1:08d}"
+
+
+def _toc(entries: list[tuple[int, str, str, int]], language: str) -> str:
+    """Inhaltsverzeichnis als Word-Feld (TOC), schon gefüllt: entries = (Ebene, Nummer, Text, Seite). Die Textmarken
+    _Toc… setzt to_docx um die Überschriften. Ohne das Steuerelement (w:sdt), das Word um eigene Verzeichnisse legt: Damit
+    verliert eine Fernsteuerung, wie sie auch das Zotero-Plugin nutzt, nach dem PDF-Export das Dokument."""
+    paras = []
+    for i, (level, number, text, page) in enumerate(entries):
+        mark = _toc_mark(i)
+        page_ref = _field(rf" PAGEREF {mark} \h ", _run(str(page)))
+        link = (f'<w:hyperlink w:anchor="{mark}" w:history="1">{_run(number)}<w:r><w:tab/></w:r>{_run(text)}'
+                f"<w:r><w:tab/></w:r>{page_ref}</w:hyperlink>")
+        if i == 0:
+            link = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                    '<w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r>'
+                    '<w:r><w:fldChar w:fldCharType="separate"/></w:r>') + link
+        paras.append(_para(link, f"TOC{level}"))
+    paras.append(_para('<w:r><w:fldChar w:fldCharType="end"/></w:r>'))
+    return _para(_run(TOC_HEADING[language]), "TOCHeading") + "".join(paras)
+
+
 def to_docx(doc: Document, cit: Citations) -> bytes:
     def runs(text: str) -> str:
         out = []
@@ -774,19 +872,27 @@ def to_docx(doc: Document, cit: Citations) -> bytes:
                 out.append(_run(p[1], p[2]))
         return "".join(out)
 
-    body = [_para(_run(doc.title), "Title")]
-    for b in blocks(doc.markdown):
-        if b.kind == "heading":
-            body.append(_para(runs(b.text), f"Heading{b.level}"))
-        elif b.kind == "item":
-            body.append(_para(_run("• ") + runs(b.text), "ListParagraph"))
-        elif b.kind == "quote":
-            body.append(_para(runs(b.text), "Quote"))
-        else:
-            body.append(_para(runs(b.text)))
+    def plain(text: str) -> str:
+        return "".join(p[1] if p[0] == "text" else cit.short(doc.cites[p[1]]) for p in inline(text))
+
+    text_blocks, appendix = blocks(doc.markdown), blocks(doc.appendix)
     entries = cit.bibliography_entries()
+    headings = [b for b in text_blocks if b.kind == "heading"]
+    # Nummern und Inhaltsverzeichnis für Texte eines Sprachmodells, sobald es etwas zu gliedern gibt
+    outlined = bool(doc.model) and len(headings) + bool(entries) + sum(b.kind == "heading" for b in appendix) > 1
+    if outlined:
+        strip_heading_numbers(headings)
+        above: list[int] = []  # übersprungene Ebenen schliessen, sonst zählte Word „1.0.1“
+        for b in headings:
+            above = [level for level in above if level < b.level] + [b.level]
+            b.level = len(above)
+
+    paras: list[tuple[str, str, str]] = []  # (Format, Text, Inhalt in WordprocessingML)
+    for b in text_blocks:
+        style = {"heading": f"Heading{b.level}", "item": "ListParagraph", "quote": "Quote"}.get(b.kind, "")
+        paras.append((style, plain(b.text), (_run("• ") if b.kind == "item" else "") + runs(b.text)))
     if entries:
-        body.append(_para(_run(BIB_HEADING[cit.language]), "Heading1"))
+        paras.append(("Heading1", BIB_HEADING[cit.language], _run(BIB_HEADING[cit.language])))
         # Literaturverzeichnis als ein Zotero-Feld über alle Absätze
         code = ' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY '
         pieces = "".join(f'<w:r><w:instrText xml:space="preserve">{xesc(code)}</w:instrText></w:r>')
@@ -797,22 +903,55 @@ def to_docx(doc: Document, cit: Citations) -> bytes:
                            + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + content)
             if i == len(entries) - 1:
                 content += '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
-            body.append(_para(content, "Bibliography"))
-    if doc.appendix:
-        for b in blocks(doc.appendix):
-            if b.text.startswith("|"):
-                cells = [c.strip() for c in b.text.strip("|").split("|")]
-                if set("".join(cells)) <= set("-: "):
-                    continue
-                body.append(_para(_run("  ·  ".join(cells))))
-            elif b.kind == "heading":
-                body.append(_para(_run(b.text), "Heading1"))
+            paras.append(("Bibliography", "".join(t for t, _ in e), content))
+    for b in appendix:
+        text = b.text
+        if text.startswith("|"):
+            cells = [c.strip() for c in text.strip("|").split("|")]
+            if set("".join(cells)) <= set("-: "):
+                continue
+            text = "  ·  ".join(cells)
+        elif b.kind == "item":
+            text = f"• {text}"
+        paras.append(("Heading1" if b.kind == "heading" else "", text, _run(text)))
+
+    head = [_para(_run(doc.title), "Title")]
+    if doc.model:
+        notice = NOTICE[cit.language].format(model=doc.model)
+        head.append(_para(_run(notice, {"highlight": "yellow"})))
+    if outlined:
+        # Seiten schätzen: Titel, Vermerk und Verzeichnis stehen vor dem Text
+        pages = _PageEstimate()
+        pages.add(doc.title, 18, after=12, bold=True)
+        pages.add(notice)
+        pages.add(TOC_HEADING[cit.language], 15, 18, 6, bold=True)
+        for style, text, _ in paras:
+            if style.startswith("Heading"):
+                pages.add(text, after=3, indent=56)
+        pages.add("", after=8)
+        toc, counters = [], [0, 0, 0]
+        for style, text, _ in paras:
+            if style.startswith("Heading"):
+                level = int(style[-1])
+                counters = [*counters[:level - 1], counters[level - 1] + 1, 0, 0][:3]
+                page = pages.add(text, *{1: (15, 18, 6), 2: (13, 14, 5), 3: (11.5, 10, 4)}[level], indent=28,
+                                 bold=True, keep=True)
+                toc.append((level, ".".join(str(n) for n in counters[:level]), text, page))
             else:
-                body.append(_para(_run(("• " if b.kind == "item" else "") + b.text)))
-    document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document {W}><w:body>'
-                + "".join(body)
-                + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1134" '
-                  'w:left="1417" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>')
+                pages.add(text, after={"ListParagraph": 3, "Bibliography": 6}.get(style, 8),
+                          indent={"ListParagraph": 28, "Quote": 57, "Bibliography": 36}.get(style, 0))
+        head.append(_toc(toc, cit.language))
+    body, n = [], 0
+    for style, _, content in paras:
+        if outlined and style.startswith("Heading"):
+            content = (f'<w:bookmarkStart w:id="{n + 1}" w:name="{_toc_mark(n)}"/>{content}'
+                       f'<w:bookmarkEnd w:id="{n + 1}"/>')
+            n += 1
+        body.append(_para(content, style or None))
+    document = (f"{XML}<w:document {W} {R}><w:body>" + "".join(head + body)
+                + '<w:sectPr><w:footerReference w:type="default" r:id="rId4"/><w:pgSz w:w="11906" w:h="16838"/>'
+                  '<w:pgMar w:top="1417" w:right="1417" w:bottom="1134" w:left="1417" w:header="709" w:footer="709" '
+                  'w:gutter="0"/></w:sectPr></w:body></w:document>')
     style_id = xesc(cit.style, {'"': "&quot;"})
     prefs = (f'<data data-version="3" zotero-version="7.0"><session id="{secrets.token_hex(4).upper()}"/>'
              f'<style id="{style_id}" locale="{LOCALES[cit.language]}" hasBibliography="1" '
@@ -829,6 +968,9 @@ def to_docx(doc: Document, cit: Citations) -> bytes:
             '<Default Extension="xml" ContentType="application/xml"/>'
             '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+            '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
+            '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
+            '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
             '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
             '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'
             '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>'
@@ -845,9 +987,15 @@ def to_docx(doc: Document, cit: Citations) -> bytes:
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
+            '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
+            '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
             "</Relationships>"),
         "word/document.xml": document,
-        "word/styles.xml": _STYLES_XML,
+        "word/styles.xml": _styles_xml(outlined),
+        "word/numbering.xml": _NUMBERING_XML,
+        "word/settings.xml": _settings_xml(outlined),
+        "word/footer1.xml": f'{XML}<w:ftr {W}>{_para(_field(" PAGE ", _run("1")), "Footer")}</w:ftr>',
         "docProps/core.xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
@@ -873,8 +1021,35 @@ def to_docx(doc: Document, cit: Citations) -> bytes:
     return buf.getvalue()
 
 
-_STYLES_XML = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles {W}>
+# Nummern 1, 1.1, 1.1.1 – mit den Formatvorlagen Überschrift 1–3 verbunden, also auch für Überschriften, die später in
+# Word dazukommen
+_NUMBERING_XML = (
+    f'{XML}<w:numbering {W}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/>'
+    + "".join(f'<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:pStyle w:val="Heading{i + 1}"/>'
+              f'<w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/>'
+              f'<w:pPr><w:ind w:left="{left}" w:hanging="{left}"/></w:pPr></w:lvl>'
+              for i, (text, left) in enumerate((("%1", 567), ("%1.%2", 709), ("%1.%2.%3", 851))))
+    + '</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>')
+
+
+def _settings_xml(update_fields: bool) -> str:
+    """update_fields: Word bietet beim Öffnen an, die Felder zu aktualisieren – danach stimmen die Seitenzahlen im
+    Inhaltsverzeichnis genau."""
+    return (f'{XML}<w:settings {W}>' + ('<w:updateFields w:val="true"/>' if update_fields else "")
+            + '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" '
+              'w:val="15"/></w:compat></w:settings>')
+
+
+def _styles_xml(numbered: bool) -> str:
+    """numbered: Überschriften mit Nummern (siehe _NUMBERING_XML)."""
+    num = [f'<w:numPr><w:ilvl w:val="{i}"/><w:numId w:val="1"/></w:numPr>' if numbered else "" for i in range(3)]
+    toc = "".join(
+        f'<w:style w:type="paragraph" w:styleId="TOC{i + 1}"><w:name w:val="toc {i + 1}"/><w:basedOn w:val="Normal"/>'
+        f'<w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:pPr><w:tabs><w:tab w:val="left" w:pos="{left}"/>'
+        f'<w:tab w:val="right" w:leader="dot" w:pos="{TEXT_WIDTH}"/></w:tabs><w:spacing w:after="60"/>'
+        f'<w:ind w:left="{left}" w:right="567" w:hanging="{hanging}"/></w:pPr></w:style>\n'
+        for i, (left, hanging) in enumerate(((454, 454), (1021, 567), (1758, 737))))
+    return f"""{XML}<w:styles {W}>
 <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/>
 <w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="de-CH"/></w:rPr></w:rPrDefault>
 <w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
@@ -882,17 +1057,21 @@ _STYLES_XML = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
 <w:pPr><w:spacing w:after="240"/></w:pPr><w:rPr><w:b/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
-<w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr></w:style>
+<w:pPr><w:keepNext/>{num[0]}<w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
-<w:pPr><w:keepNext/><w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>
+<w:pPr><w:keepNext/>{num[1]}<w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
-<w:pPr><w:keepNext/><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="23"/></w:rPr></w:style>
+<w:pPr><w:keepNext/>{num[2]}<w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="23"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/>
 <w:pPr><w:ind w:left="567" w:right="567"/></w:pPr><w:rPr><w:i/><w:color w:val="404040"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/>
 <w:pPr><w:spacing w:after="60"/><w:ind w:left="567" w:hanging="283"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:styleId="Bibliography"><w:name w:val="Bibliography"/><w:basedOn w:val="Normal"/>
 <w:pPr><w:spacing w:after="120"/><w:ind w:left="720" w:hanging="720"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="TOCHeading"><w:name w:val="TOC Heading"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:qFormat/>
+<w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr></w:style>
+{toc}<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/>
+<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="right"/></w:pPr></w:style>
 </w:styles>"""
 
 
