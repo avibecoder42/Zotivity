@@ -2,7 +2,7 @@
 
 All notable changes, newest first.
 
-## 1.3.7 – unreleased
+## 1.3.7 – 2026-12-16
 
 ### Added
 - **Word export of answers and literature reviews:** numbered headings (Word's own numbering, linked to the heading
@@ -12,6 +12,25 @@ All notable changes, newest first.
   numbers in the table of contents are estimated; Word offers to update them when the file is opened.
 - Literature reviews record which main model wrote or shortened each section (for the notice; reviews written earlier
   name the main model currently set).
+- **Tables in the Word export:** Markdown tables in answers and literature reviews become real Word tables (grey
+  borders, bold header row repeated on every page, rows not split across pages, numbers right-aligned, column widths
+  from the content); citations inside cells stay Zotero fields. The appendix with the search log is a table too. HTML
+  and LaTeX export tables as tables, the text export with tabs.
+- **Publisher licences and training:** Settings → Language models says for each provider whether, according to its
+  terms, it may train on data from the API (Anthropic, OpenAI: no; Google: in the free tier, not for users in
+  Switzerland, the EEA and the UK; Mistral: until you turn it off; DeepSeek: yes, processing in China), as a warning
+  for Mistral and DeepSeek, also at the model when one of them is chosen; Settings → Embedding shows the same for
+  cloud embedding models. A new help section explains what libraries'
+  licences usually allow for licensed texts and points to your own library's rules.
+
+### Fixed
+- **Costs with Claude:** writing to Claude's prompt cache costs 1.25 times the input price; the estimate now counts
+  it (new column in the call log, existing files are migrated) and the cost tile shows cache reads and writes in the
+  tooltip of the input tokens. Zotivity no longer asks Claude to cache every request – only where the same long
+  beginning comes again: writing a literature review (all evaluation sheets for every section) and asking with whole
+  texts. Before, the cache was written at the end of each request and almost never read, which made calls up to 25 %
+  more expensive than shown.
+- The help now opens at the right subsection when a link points to one.
 
 ## 1.3.6 – 2026-12-10
 

@@ -523,6 +523,7 @@ function embeddingCards() {
       h('p', { class: 'muted small' }, t('Das Embedding-Modell wandelt Textabschnitte in Vektoren um, damit nach Bedeutung gesucht werden kann – auch sprachübergreifend. Lokal (Ollama) bleiben alle Texte auf diesem Rechner.')),
       providerSwitch(providers),
       p.notes && h('p', { class: 'muted small' }, t(p.notes)),
+      dataUse(p),
       h('div', { class: 'grid-2' },
         field(t('Modell'), combo({ value: e.model, options, openOnFocus: true, label: t('Embedding-Modell'), onChange: v => setEmb({ model: v }) }),
           { hint: e.provider === 'ollama' ? t('Empfohlen: bge-m3 (mehrsprachig, 568 M Parameter, ca. 1,2 GB).') : null }),

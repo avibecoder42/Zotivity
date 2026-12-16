@@ -84,6 +84,8 @@ For each provider, Zotivity shows a **recommended** main and helper model with r
 
 **Prices:** Zotivity knows the prices of common models (USD per 1M tokens, also for cache reads) from the **model info** – a file in the Zotivity repository on GitHub that is updated weekly from the public LiteLLM price list. At start-up Zotivity fetches it at most once a day; switch this off or fetch by hand under Settings → Language models → **Prices, limits and recommendations**. Your own prices at the model take precedence, e.g. for a university server or in CHF.
 
+**Cache:** If the same long beginning of a request comes again soon, providers read it more cheaply from the cache. Claude charges more for writing it the first time (1.25 times the input price); Zotivity includes this and lets Claude cache only where it pays off: when writing the literature review (all evaluation sheets for every section) and when asking with whole texts.
+
 **Costs (estimate):** The card under Settings → Language models shows the estimated costs for this session, this week, this month and in total, plus calls and tokens per model (for output, where the provider reports it, the share used for thinking). The status bar shows the costs of the session; a click leads to the card. **Start counting again today** restarts "Total"; nothing is deleted. Costs use the price at the time of the call; if none was known then, today's price (marked with *). All costs are estimates – the provider's bill is what counts. Only numbers are stored, no texts.
 
 **Max. output tokens** (Settings → Expert → Language model) is set to **Automatic**. With all providers, the model's thinking counts towards the output limit: if it is too small, the model uses up the limit thinking and sections stay empty. "Automatic" uses the model's maximum (at most 64,000 tokens, unknown 16,000), learns from recent calls how much it thinks for literature reviews, and lowers the value if a server allows less. A high limit costs nothing extra – you only pay for what the model actually thinks and writes. A fixed number is a hard cap. If a section is missing because thinking used up the limit, the check says so and names what helps.
@@ -660,6 +662,27 @@ Under **Program & data → Backup** Zotivity packs everything that cannot be res
 - API keys are stored encrypted in the operating system's credential store.
 - A **backup** (ZIP) contains full-text passages, chats, literature reviews and the cost history, but no keys. If the backup folder is in a cloud folder, this data goes to the cloud service.
 - Zotivity changes Zotero only with write access and only on your instruction: notes for evaluation sheets, collections for the literature review.
+
+### Publisher licences and training
+
+Many texts in Zotero come from licensed journals and e-books. Whether such texts may be sent to an AI service is governed by the libraries' licence agreements with the publishers. Usually:
+
+- AI services that do not train on the texts and do not pass them on are allowed. Some publishers require the provider to guarantee this by contract, or limit the amount (e.g. IEEE: more than 100 documents only with approval).
+- Locally (Ollama, built-in embedding model) or on a server of your own university, more is usually allowed.
+- What you publish may contain licensed content only as a quotation. Open access under CC BY is free.
+
+The rules differ by university and publisher – your library's overview is authoritative (at FHNW: FHNW Library → E-media → Notes → "Use of licensed content in generative AI tools"). Zotivity sends texts only to the provider you set, and gives no legal advice.
+
+Whether a provider may train on data from the API, according to its terms (as of December 2026):
+
+- **Anthropic (Claude):** no.
+- **OpenAI:** no, unless you explicitly opt in.
+- **Google Gemini:** In the free tier (Cloud project without billing), Google may use inputs and responses to improve its products and have people read them. For users in Switzerland, the EEA and the UK, according to Google the paid-services terms always apply, i.e. no training.
+- **Mistral:** yes, until you turn it off: admin.mistral.ai → Privacy → "Anonymous improvement data". Turning it off does not apply to preview and Labs models.
+- **DeepSeek:** yes, according to its privacy policy (object by email to privacy@deepseek.com); the data is processed in China.
+- **OpenAI-compatible servers:** the operator's terms apply.
+
+Zotivity shows this under Settings → Language models at the provider (as a warning for Mistral and DeepSeek) and under Settings → Embedding for cloud embedding models – with them every indexed text goes to the provider. Zotivity cannot tell whether a key belongs to a free or a paid account – if in doubt, check the settings at the provider.
 
 ## Troubleshooting
 

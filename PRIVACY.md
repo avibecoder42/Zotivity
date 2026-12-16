@@ -1,6 +1,6 @@
 # Privacy in Zotivity
 
-As of version 1.3.6, 10 December 2026 · [Deutsch](PRIVACY.de.md)
+As of version 1.3.7, 16 December 2026 · [Deutsch](PRIVACY.de.md)
 
 Zotivity runs on your computer. There is no Zotivity account, no usage statistics, no crash reports and no
 advertising. Settings, index, knowledge corpora, chats, literature reviews and searches are kept in Zotivity's data
@@ -19,10 +19,14 @@ each service apply to the data you send there.
 
 - **Zotero on this computer:** Zotivity reads your library through Zotero's local API (127.0.0.1). This data does
   not leave your computer.
-- **Language models:** If you set up a provider (e.g. Anthropic, OpenAI, Google Gemini, Mistral or an
+- **Language models:** If you set up a provider (e.g. Anthropic, OpenAI, Google Gemini, Mistral, DeepSeek or an
   OpenAI-compatible server) and use AI features, your question, the matching passages from your texts and working
   instructions are sent to that provider. With Ollama or the built-in embedding model everything stays on your
-  computer.
+  computer. Whether the provider may train on this data is governed by its terms: according to their terms,
+  Anthropic and OpenAI do not; Google does in the free tier outside Switzerland, the EEA and the UK; Mistral does
+  until you turn it off; DeepSeek does according to its privacy policy (processing in China). Zotivity shows this
+  under Settings → Language models. For texts from publishers, your library's licences also apply (help: "Publisher
+  licences and training").
 - **Literature databases:** When you search, your queries (search terms, DOIs) and a stored key, if any, are sent to
   the databases you selected (e.g. PubMed, OpenAlex, Semantic Scholar, Crossref, Europe PMC, ERIC, EconBiz, arXiv,
   OSF, swisscovery). The "Test" button next to a key sends one small request to the service.

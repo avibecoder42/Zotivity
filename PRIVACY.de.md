@@ -1,6 +1,6 @@
 # Datenschutz bei Zotivity
 
-Stand: Version 1.3.6, 10. Dezember 2026 · [English](PRIVACY.md)
+Stand: Version 1.3.7, 16. Dezember 2026 · [English](PRIVACY.md)
 
 Zotivity läuft auf deinem Computer. Es gibt kein Konto bei Zotivity, keine Nutzungsstatistik, keine Absturzberichte
 und keine Werbung. Einstellungen, Index, Wissenskorpora, Chats, Forschungsstände und Recherchen liegen im
@@ -19,10 +19,14 @@ jeweiligen Dienst gelten dessen Bedingungen und Datenschutzerklärung.
 
 - **Zotero auf diesem Computer:** Zotivity liest deine Bibliothek über die lokale Schnittstelle von Zotero
   (127.0.0.1). Diese Daten verlassen den Computer nicht.
-- **Sprachmodelle:** Wenn du einen Anbieter einrichtest (z. B. Anthropic, OpenAI, Google Gemini, Mistral oder einen
-  OpenAI-kompatiblen Server) und KI-Funktionen nutzt, gehen deine Frage, die passenden Textstellen aus deinen
-  Texten und Arbeitsanweisungen an diesen Anbieter. Mit Ollama oder dem eingebauten Embedding-Modell bleibt alles
-  auf dem Computer.
+- **Sprachmodelle:** Wenn du einen Anbieter einrichtest (z. B. Anthropic, OpenAI, Google Gemini, Mistral, DeepSeek
+  oder einen OpenAI-kompatiblen Server) und KI-Funktionen nutzt, gehen deine Frage, die passenden Textstellen aus
+  deinen Texten und Arbeitsanweisungen an diesen Anbieter. Mit Ollama oder dem eingebauten Embedding-Modell bleibt
+  alles auf dem Computer. Ob der Anbieter mit diesen Daten trainieren darf, regeln seine Bedingungen: Anthropic und
+  OpenAI tun es laut ihren Bedingungen nicht, Google in der Gratisstufe ausserhalb der Schweiz, des EWR und
+  Grossbritanniens schon, Mistral, bis du es abschaltest, DeepSeek laut Datenschutzerklärung (Verarbeitung in
+  China). Zotivity zeigt das unter Einstellungen → Sprachmodelle an. Für Texte von Verlagen gelten zudem die
+  Lizenzen deiner Bibliothek (Hilfe: «Verlagslizenzen und Training»).
 - **Literaturdatenbanken:** Bei einer Recherche gehen deine Suchanfragen (Suchbegriffe, DOIs) und ein allenfalls
   gespeicherter Schlüssel an die gewählten Datenbanken (z. B. PubMed, OpenAlex, Semantic Scholar, Crossref,
   Europe PMC, ERIC, EconBiz, arXiv, OSF, swisscovery). Der Knopf «Testen» bei einem Schlüssel schickt eine kleine

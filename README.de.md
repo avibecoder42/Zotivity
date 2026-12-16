@@ -378,6 +378,11 @@ endgültige Text bleiben deine Arbeit (siehe [die Gefahr des Deskilling](#werkze
   [Datenschutzerklärung](PRIVACY.de.md).
 - **Kosten (Schätzung)** rechnet Zotivity auf dem Computer aus den Token, die die Anbieter melden; `usage.sqlite3` im
   Datenordner hält je Aufruf nur Zahlen fest (Zeit, Modell, Token, geschätzte Kosten), keine Texte.
+- **Training und Verlagslizenzen:** Anthropic und OpenAI trainieren laut ihren Bedingungen nicht mit API-Daten;
+  Google darf es in der Gratisstufe (nicht für Nutzende in der Schweiz, im EWR und in Grossbritannien), Mistral, bis
+  du es abschaltest, DeepSeek laut Datenschutzerklärung. Zotivity zeigt das beim Anbieter an. Lizenzierte Texte von
+  Verlagen dürfen oft nur an Dienste gehen, die nicht mit ihnen trainieren – massgebend sind die Regeln deiner
+  Bibliothek (Hilfe: «Verlagslizenzen und Training»).
 - **Sicherungen** bleiben auf dem Computer, ausser du wählst unter Einstellungen → Programm & Daten einen Ordner
   (z. B. switchdrive): Dann kommt eine ZIP-Datei mit Index, Recherchen, Kostenverlauf, Einstellungen und eigenen
   Zitierstilen dorthin (die zwei neuesten bleiben), API-Schlüssel nie. Dieselbe Seite importiert eine solche Datei,
