@@ -261,3 +261,53 @@ def test_skipped_heading_levels_are_closed(client):
     paras = _paras(_word(client, "answer", mid)["word/document.xml"])
     assert [(s, t.rsplit("|", 1)[0]) for s, t in paras if re.fullmatch(r"TOC\d", s)] == \
         [("TOC1", "1|A"), ("TOC2", "1.1|B"), ("TOC2", "1.2|C"), ("TOC1", "2|D")]
+
+
+def test_markdown_tables_become_table_blocks():
+    from zotivity.exporting import blocks
+
+    b = blocks("Vorher\n| A | B \\| C | Zahl |\n|---|:---:|---:|\n| x | y | 3 |\n| z |\nNachher")
+    assert [x.kind for x in b] == ["para", "table", "para"]
+    t = b[1]
+    assert t.head and t.rows == [["A", "B | C", "Zahl"], ["x", "y", "3"], ["z", "", ""]]
+    assert t.align == ["left", "center", "right"]
+    loose = blocks("| a | b |\n| c | d |")[0]  # ohne Trennzeile: kein Kopf
+    assert not loose.head and loose.rows == [["a", "b"], ["c", "d"]] and loose.align == ["left", "left"]
+
+
+def _tables(xml: str) -> list[list[list[str]]]:
+    """Sichtbarer Text je Zelle, je Zeile, je Tabelle."""
+    return [[["".join(re.findall(r"<w:t [^>]*>([^<]*)</w:t>", tc)) for tc in re.findall(r"<w:tc>.*?</w:tc>", tr, re.S)]
+             for tr in re.findall(r"<w:tr>.*?</w:tr>", tbl, re.S)]
+            for tbl in re.findall(r"<w:tbl>.*?</w:tbl>", xml, re.S)]
+
+
+def test_word_tables_in_text_and_search_appendix(client):
+    """Die Suchanfragen im Anhang und Tabellen im Text werden echte Word-Tabellen (Kopf fett und wiederholt, Zahlen
+    rechtsbündig, Belege als Zotero-Feld in der Zelle) – nicht mehr ein Absatz mit den Strichen der Trennzeile."""
+    engine = client.app.state.engine
+    state = {"step": "written", "language": "de", "queries": ["chatbots jugend", "rat | hilfe"],
+             "query_stats": [{"query": "chatbots jugend", "docs": 12, "unique": 3}],
+             "outline": {"title": "Chatbots"},
+             "sections": [{"text": "## Überblick\n\n| Studie | Befund |\n|---|---|\n| Müller [@ITEMA001, S. 2] | **Rat** |\n\n"
+                                   "Danach Text.", "models": ["m"]}]}
+    rid = engine.store.create_review("Chatbots", "Frage?", state)
+    engine.store.put_review_docs(rid, [{"lib": "users/0", "item_key": "ITEMA001", "included": True}])
+    doc = _word(client, "review", rid)["word/document.xml"]
+    tables = _tables(doc)
+    assert tables[0] == [["Studie", "Befund"], ["Müller (2024, S. 2)", "Rat"]]  # Name steht davor
+    assert tables[1] == [["Suchanfrage", "gefundene Texte", "nur durch diese Anfrage"],
+                         ["chatbots jugend", "12", "3"], ["rat / hilfe", "–", "–"]]
+    assert "---" not in doc and "  ·  " not in doc
+    first, appendix = re.findall(r"<w:tbl>.*?</w:tbl>", doc, re.S)
+    assert "ADDIN ZOTERO_ITEM" in first and "<w:tblHeader/>" in first and re.search(r"<w:b/>.*?Studie", first)
+    head, row = re.findall(r"<w:tr>.*?</w:tr>", appendix, re.S)[:2]
+    assert head.count('<w:jc w:val="right"/>') == 2 and row.count('<w:jc w:val="right"/>') == 2
+    widths = [int(w) for w in re.findall(r'<w:gridCol w:w="(\d+)"/>', appendix)]
+    assert sum(widths) == 9072 and widths[0] > widths[2] >= 1000
+    assert "</w:tbl><w:p/>" in doc  # Absatz nach jeder Tabelle
+    txt = _get(client, "review", rid, "text").json()["text"]
+    assert "chatbots jugend\t12\t3" in txt and "---" not in txt
+    html = client.get(f"/api/export?kind=review&id={rid}&format=html")
+    if html.status_code == 200:
+        assert "<table" in html.text
