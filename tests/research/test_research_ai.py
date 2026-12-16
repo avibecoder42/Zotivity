@@ -363,9 +363,10 @@ def test_claude_request_shape_and_usage():
     assert k["model"] == "claude-opus-5-5" and k["max_tokens"] == 64000  # «Automatisch»: Grenze von Opus 5.5 (128 000), höchstens 64 000
     assert k["betas"] == [FALLBACK_BETA] and k["fallbacks"] == "default"
     assert k["output_config"] == {"effort": "low", "format": {"type": "json_schema", "schema": {"type": "object"}}}
-    assert k["system"] == "SYSTEM" and k["cache_control"] == {"type": "ephemeral"}
+    assert k["system"] == "SYSTEM" and "cache_control" not in k  # Recherche: kein Zwischenspeicher (kommt nicht wieder)
     assert k["messages"] == [{"role": "user", "content": "PROMPT"}] and "thinking" not in k
-    assert chat.usage == {"input_tokens": 1200, "output_tokens": 300, "cache_read_input_tokens": 800, "requests": 1}
+    assert chat.usage == {"input_tokens": 1200, "output_tokens": 300, "cache_read_input_tokens": 800,
+                          "cache_creation_input_tokens": 0, "requests": 1}
     assert estimate_cost("claude-opus-5-5", chat.usage) == round((1200 * 4 + 300 * 20 + 800 * 0.2) / 1e6, 4)
     chat = claude(client, helper_model="claude-sonnet-5-5", helper_effort="medium")
     chat.complete_json("S", "P")

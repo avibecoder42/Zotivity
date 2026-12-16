@@ -27,6 +27,10 @@ class ProviderInfo:
     default_helper: str = ""
     # Teilstrings von Modellnamen, die für Textantworten ungeeignet sind (Bild, Audio, …)
     hide_models: tuple[str, ...] = ()
+    # Darf der Anbieter mit den Daten aus der API trainieren? Laut seinen Bedingungen, Stand 16.12.2026 (Hilfe:
+    # „Verlagslizenzen und Training“). data_use_warn: als Warnung zeigen (Training ohne eigenes Zutun möglich).
+    data_use: str = ""
+    data_use_warn: bool = False
 
 
 PROVIDERS: dict[str, ProviderInfo] = {
@@ -50,6 +54,7 @@ PROVIDERS: dict[str, ProviderInfo] = {
             default_main="claude-opus-5-5",
             default_helper="claude-haiku-5-5",
             notes="Keine eigenen Embeddings – dafür lokal (Ollama) oder OpenAI/Gemini wählen.",
+            data_use="Anthropic trainiert laut seinen Bedingungen nicht mit Daten aus der API.",
         ),
         ProviderInfo(
             id="openai",
@@ -61,6 +66,8 @@ PROVIDERS: dict[str, ProviderInfo] = {
             default_main="gpt-6-astra",
             default_helper="gpt-5.6-sol",
             embedding_models=("text-embedding-3-large", "text-embedding-3-small"),
+            data_use="OpenAI trainiert laut seinen Bedingungen nicht mit Daten aus der API, ausser Sie willigen "
+                     "ausdrücklich ein.",
         ),
         ProviderInfo(
             id="gemini",
@@ -76,6 +83,10 @@ PROVIDERS: dict[str, ProviderInfo] = {
             hide_models=("tts", "image", "lyria", "robotics", "nano-banana", "transcribe", "computer-use",
                          "antigravity", "deep-research", "embedding", "imagen", "veo", "omni", "aqa"),
             embedding_models=("gemini-embedding-2", "gemini-embedding-001"),
+            data_use="Ohne Abrechnung (Gratisstufe) darf Google Eingaben und Antworten zur Verbesserung seiner Produkte "
+                     "nutzen und von Menschen lesen lassen – ausser für Nutzende in der Schweiz, im EWR und in "
+                     "Grossbritannien: Dort gelten laut Google immer die Bedingungen der bezahlten Dienste (kein "
+                     "Training). Mit Abrechnung im Cloud-Projekt gilt das überall.",
         ),
         ProviderInfo(
             id="deepseek",
@@ -87,6 +98,9 @@ PROVIDERS: dict[str, ProviderInfo] = {
             default_main="deepseek-v4-pro",
             default_helper="deepseek-v4-flash",
             notes="Keine Embeddings beim Anbieter.",
+            data_use="DeepSeek darf Eingaben laut seiner Datenschutzerklärung fürs Training nutzen (Widerspruch per "
+                     "E-Mail an privacy@deepseek.com) und verarbeitet die Daten in China.",
+            data_use_warn=True,
         ),
         ProviderInfo(
             id="mistral",
@@ -100,6 +114,9 @@ PROVIDERS: dict[str, ProviderInfo] = {
             default_helper="mistral-small-2603",
             hide_models=("embed", "ocr", "moderation", "voxtral", "transcribe", "tts"),
             notes="Zotivity nutzt bei Mistral nur die Sprachmodelle, keine Embeddings.",
+            data_use="Mistral darf Eingaben und Antworten fürs Training nutzen, solange Sie es nicht abschalten: "
+                     "admin.mistral.ai → Privacy → „Anonymous improvement data“.",
+            data_use_warn=True,
         ),
         ProviderInfo(
             id="ollama",
@@ -127,6 +144,7 @@ PROVIDERS: dict[str, ProviderInfo] = {
             embeddings=True,
             default_base_url="http://127.0.0.1:1234/v1",
             notes="Z. B. LM Studio, vLLM, OpenRouter. Schlüssel optional.",
+            data_use="Es gelten die Bedingungen des Betreibers (z. B. Server der Hochschule oder OpenRouter).",
         ),
         ProviderInfo(
             id="sentence_transformers",

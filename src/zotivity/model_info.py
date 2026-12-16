@@ -81,7 +81,7 @@ def _price(p: dict, name: str) -> dict:
     if not isinstance(p, dict):
         raise ValueError(f"ungültiger Preis bei {name}")
     out = {}
-    for k in ("input", "output", "cache_read"):
+    for k in ("input", "output", "cache_read", "cache_write"):
         if k in p and p[k] is not None:
             out[k] = _number(p[k], f"{name}.{k}")
     if "input" not in out:
@@ -94,7 +94,7 @@ def _price(p: dict, name: str) -> dict:
         if not isinstance(a, dict):
             raise ValueError(f"ungültige Stufe bei {name}")
         out["above"] = {"tokens": int(_number(a.get("tokens"), f"{name}.above.tokens", 1))}
-        for k in ("input", "output", "cache_read"):
+        for k in ("input", "output", "cache_read", "cache_write"):
             if a.get(k) is not None:
                 out["above"][k] = _number(a[k], f"{name}.above.{k}")
     return out

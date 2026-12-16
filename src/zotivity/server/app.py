@@ -467,7 +467,8 @@ def create_app(engine: Engine | None = None, on_exit=None, exit_after_minutes: i
             "providers": [
                 {"id": p.id, "label": p.label, "needs_key": p.needs_key, "key_url": p.key_url, "chat": p.chat,
                  "embeddings": p.embeddings, "default_base_url": p.default_base_url,
-                 "chat_models": list(p.chat_models), "embedding_models": list(p.embedding_models), "notes": p.notes}
+                 "chat_models": list(p.chat_models), "embedding_models": list(p.embedding_models), "notes": p.notes,
+                 "data_use": p.data_use, "data_use_warn": p.data_use_warn}
                 for p in PROVIDERS.values()
             ],
             "embedding_presets": {k: {"query_prefix": v.query_prefix, "document_prefix": v.document_prefix}

@@ -83,7 +83,8 @@ def test_gemini_request_shape_and_usage():
     # Ausgabegrenze aus den Modell-Infos (seit dem Abgleich vom 03.12.2026: 65'536, «Automatisch» höchstens 64'000)
     assert cfg.response_json_schema == SCHEMA and cfg.max_output_tokens == 64000
     assert cfg.thinking_config.thinking_level == types.ThinkingLevel.LOW
-    assert chat.usage == {"input_tokens": 400, "output_tokens": 350, "cache_read_input_tokens": 800, "requests": 1}
+    assert chat.usage == {"input_tokens": 400, "output_tokens": 350, "cache_read_input_tokens": 800,
+                          "cache_creation_input_tokens": 0, "requests": 1}
     assert (chat.provider, chat.vendor, chat.label) == ("gemini", "Google", "Google Gemini (gemini-flash-latest)")
     assert chat.key_source == "Zotivity (Schlüsselspeicher)"
 

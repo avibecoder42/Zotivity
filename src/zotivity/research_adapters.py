@@ -256,10 +256,11 @@ class ResearchChat:
 
     @property
     def usage(self) -> dict:
-        """Verbrauch seit Dienststart in der Form der Recherche (Input ohne die Token aus dem Cache)."""
+        """Verbrauch seit Dienststart in der Form der Recherche (Input ohne die Token aus dem und in den Cache)."""
         u = self.meter.usage
-        return {"input_tokens": max(0, u.input_tokens - u.cache_read_tokens), "output_tokens": u.output_tokens,
-                "cache_read_input_tokens": u.cache_read_tokens, "requests": u.requests}
+        return {"input_tokens": max(0, u.input_tokens - u.cache_read_tokens - u.cache_write_tokens),
+                "output_tokens": u.output_tokens, "cache_read_input_tokens": u.cache_read_tokens,
+                "cache_creation_input_tokens": u.cache_write_tokens, "requests": u.requests}
 
     def _chat_model(self):
         provider, model, _ = self._choice()

@@ -376,8 +376,9 @@ class ChatService:
         yield {"type": "status", "text": f"Schreibe Antwort mit {llm_cfg.model} …"}
         messages = _history_messages(history)
         messages.append(ChatMessage("user", question))
+        # Die Texte stehen im System-Prompt: zwischenspeichern, Folgefragen im selben Chat lesen sie günstig
         params = GenParams(max_tokens=model_info.output_limit(llm_cfg, llm_cfg.provider, llm_cfg.model),
-                           temperature=llm_cfg.temperature, effort=llm_cfg.effort)
+                           temperature=llm_cfg.temperature, effort=llm_cfg.effort, cache="system")
         parts: list[str] = []
         served = [llm_cfg.model]
         try:
@@ -435,7 +436,7 @@ class ChatService:
                                                  pages=f" ({s.pages})" if s.pages else "", language=language,
                                                  text=s.text)
             return reader.complete(system, [ChatMessage("user", f"Frage: {question}")],
-                                   GenParams(max_tokens=4000, effort=effort)).text
+                                   GenParams(max_tokens=4000, effort=effort, cache="system")).text
 
         notes: dict[int, str] = {}
         failed: list[str] = []

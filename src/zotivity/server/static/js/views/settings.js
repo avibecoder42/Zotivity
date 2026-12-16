@@ -12,6 +12,7 @@ import { loadInfo } from './research/common.js';
 import { installedModelsCard, compareButton, builtinOptionsCard, adoptNotice, activateSpace } from './embedmodels.js';
 import { autoCard, safetyCard, backupCard, figuresCard } from './indexing.js';
 import { dataBackupCard } from './backup.js';
+import { openHelp } from './help.js';
 import { duplicatesSettingsCard } from './duplicates.js';
 
 const TABS = [
@@ -197,6 +198,7 @@ function keyCard() {
       value: x.id, label: shortLabel(x), icon: x.needs_key ? (keyInfo(x.id).stored ? 'lock' : null) : 'monitor',
       title: x.needs_key ? (keyInfo(x.id).stored ? t('Schlüssel gespeichert') : t('kein Schlüssel')) : t('ohne Schlüssel') })), class: 'provider-seg' }),
     p.notes && h('p', { class: 'muted small' }, t(p.notes)),
+    dataUse(p),
     hasKeyField && field(t('API-Schlüssel'), h('div', { class: 'stack-sm' },
       k.stored && h('div', { class: 'key-status' }, icon('lock', 15), h('span', null, t('Gespeichert {mask}', { mask: k.masked || '' })),
         h('span', { class: 'muted small' }, k.source === 'env' ? t('(aus Umgebungsvariable)') : t('(verschlüsselt im Windows-Anmeldeinformationsspeicher)')),
@@ -218,6 +220,14 @@ function keyCard() {
     { hint: pid === 'ollama' ? t('Ollama muss installiert sein und laufen. Modelle mit „ollama pull <name>“ laden.')
       : pid === 'mistral' ? t('Verarbeitung in der EU: https://api.eu.mistral.ai eintragen (10 % Aufschlag, nicht alle Modelle). Der Standardserver sichert keinen Verarbeitungsort zu.')
         : t('Adresse mit /v1, z. B. LM Studio oder vLLM.') })));
+}
+
+// Darf der Anbieter mit den Daten trainieren (catalog.py), dazu der Verweis auf die Verlagslizenzen in der Hilfe
+function dataUse(p) {
+  if (!p.data_use) return null;
+  const more = h('button', { type: 'button', class: 'link-btn', onclick: () => openHelp(t('Verlagslizenzen')) }, t('Verlagslizenzen und Training'));
+  return p.data_use_warn ? notice('warning', h('span', null, t(p.data_use), ' ', more))
+    : h('p', { class: 'muted small' }, t(p.data_use), ' ', more);
 }
 
 function roleRow(role) {
@@ -262,6 +272,7 @@ function roleRow(role) {
     facts.deprecated.replacement && h('div', { class: 'notice-actions' }, btn(t('Auf {r} wechseln', { r: facts.deprecated.replacement }), { size: 'sm',
       onClick: () => setLLM(isMain ? { model: facts.deprecated.replacement } : { helper_model: facts.deprecated.replacement }) }))),
     priceRow(pid, model),
+    p.data_use_warn && notice('warning', t(p.data_use), null, { dismiss: `datause:${role}:${pid}`, session: true }),
     !providerReady(pid) && notice('warning', t('Für {p} ist kein API-Schlüssel gespeichert.', { p: t(p.label) }),
       h('div', { class: 'notice-actions' }, btn(t('Schlüssel eingeben'), { size: 'sm', onClick: () => { s.keyProvider = pid; update(); } })),
       { dismiss: `nokey:llm:${pid}`, session: true }),
@@ -390,7 +401,10 @@ function costCard() {
         h('th', { class: 'num' }, t('Kosten')))),
       h('tbody', null, u.models.map(m => h('tr', { key: `${m.provider}/${m.model}/${m.kind}` },
         h('td', null, h('b', null, m.model), h('span', { class: 'muted small' }, ` · ${providerLabel(m.provider)}${m.kind === 'embedding' ? ` · ${t('Embedding')}` : ''}`)),
-        h('td', { class: 'num' }, fmtInt(m.requests)), h('td', { class: 'num' }, fmtInt(m.input_tokens)),
+        h('td', { class: 'num' }, fmtInt(m.requests)), h('td', {
+          class: 'num',
+          title: m.cache_read_tokens || m.cache_write_tokens ? t('Davon {r} aus dem Zwischenspeicher gelesen (günstiger) und {w} hineingeschrieben (bei Claude teurer).', { r: fmtInt(m.cache_read_tokens || 0), w: fmtInt(m.cache_write_tokens || 0) }) : null,
+        }, fmtInt(m.input_tokens)),
         h('td', { class: 'num' }, fmtInt(m.output_tokens), m.thinking_tokens ? h('span', { class: 'muted' }, ` (${fmtInt(m.thinking_tokens)})`) : null),
         h('td', { class: 'num nowrap' }, modelCost(m))))))) : h('p', { class: 'muted small' }, t('Noch keine Aufrufe gezählt.')),
     unpriced ? h('p', { class: 'muted small' }, unpriced === 1 ? t('1 Aufruf ohne bekannten Preis ist nicht mitgezählt.') : t('{n} Aufrufe ohne bekannten Preis sind nicht mitgezählt.', { n: fmtInt(unpriced) })) : null,

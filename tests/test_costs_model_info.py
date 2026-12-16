@@ -224,3 +224,86 @@ def test_missing_reasons():
     assert missing_reasons(state, 0) == ["stopped:length", "thinking"]
     assert missing_reasons(state, 1) == ["stopped:recitation"]
     assert missing_reasons(state, 2) == []
+
+
+# ------------------------------------------------------------------------------------------- Zwischenspeicher (1.3.7)
+def test_cache_writes_cost_more_with_claude():
+    """Claude verrechnet das Schreiben in den Zwischenspeicher mit dem 1,25-Fachen der Eingabe, das Lesen mit dem
+    Cache-Preis; OpenAI und Gemini verrechnen das Schreiben nicht zusätzlich."""
+    sonnet = pricing.price_for(llm(), "anthropic", "claude-sonnet-5-5")
+    assert sonnet.cache_write == pytest.approx(2.5)
+    assert pricing.cost(sonnet, 10_000, 1000, 2000, 8000) == pytest.approx((2000 * 0.1 + 8000 * 2.5 + 1000 * 10) / 1e6)
+    assert pricing.cost(sonnet, 10_000, 0, 0, 0) == pytest.approx(10_000 * 2 / 1e6)
+    own = pricing.price_for(llm({"claude-sonnet-5-5": [3, 15]}), "anthropic", "claude-sonnet-5-5")
+    assert own.cache_write == pytest.approx(3.75)
+    haiku = pricing.price_for(llm(), "anthropic", "claude-haiku-5-5")  # über 100 000 Token: Preis der oberen Stufe
+    assert pricing.cost(haiku, 200_000, 0, 0, 200_000) == pytest.approx(200_000 * 0.5 * 1.25 / 1e6)
+    gemini = pricing.price_for(None, "gemini", "models/gemini-4-neon")
+    assert gemini.cache_write is None and pricing.cost(gemini, 1000, 0, 0, 1000) == pytest.approx(1000 * gemini.input / 1e6)
+
+
+def test_usage_log_counts_cache_writes_and_migrates_old_files(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "usage.sqlite3"
+    con = sqlite3.connect(path)  # Datei aus 1.3.6: ohne Spalte für geschriebenen Cache
+    con.execute("CREATE TABLE calls (id INTEGER PRIMARY KEY, ts REAL NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, "
+                "kind TEXT NOT NULL DEFAULT 'chat', task TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '', "
+                "max_tokens INTEGER, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, "
+                "thinking_tokens INTEGER, cache_read_tokens INTEGER NOT NULL DEFAULT 0, visible_chars INTEGER, "
+                "stop TEXT NOT NULL DEFAULT '', estimated INTEGER NOT NULL DEFAULT 0, cost REAL, currency TEXT, price_source TEXT)")
+    con.execute("INSERT INTO calls (ts, provider, model, input_tokens, cost, currency) VALUES (?, 'anthropic', "
+                "'claude-sonnet-5-5', 1000, 0.002, 'USD')", (time.time(),))
+    con.commit()
+    con.close()
+    usage_log.enable(lambda: llm(), path)
+    try:
+        usage_log.record("anthropic", "claude-sonnet-5-5", input_tokens=10_000, output_tokens=0, cache_write_tokens=10_000)
+        s = usage_log.summary()
+        total = s["periods"]["total"]
+        assert total["requests"] == 2 and total["cache_write_tokens"] == 10_000
+        assert total["cost"]["USD"] == pytest.approx(0.002 + 10_000 * 2.5 / 1e6)
+        assert s["models"][0]["cache_write_tokens"] == 10_000
+    finally:
+        usage_log.disable()
+
+
+def test_claude_caches_only_the_system_prompt_when_asked():
+    """Zwischengespeichert wird nur, was gleich wiederkommt (cache="system"): der System-Prompt als Block mit
+    cache_control. Sonst kein cache_control – auch nicht das automatische, das jede Anfrage verteuerte."""
+    from zotivity.llm.anthropic_provider import AnthropicChat
+    from zotivity.llm.base import ChatMessage, GenParams
+
+    calls = []
+    usage = SimpleNamespace(input_tokens=100, output_tokens=20, cache_read_input_tokens=0, cache_creation_input_tokens=5000)
+    final = SimpleNamespace(stop_reason="end_turn", model="claude-sonnet-5-5", usage=usage, stop_details=None)
+
+    class Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def __iter__(self):
+            return iter([SimpleNamespace(type="content_block_delta", delta=SimpleNamespace(type="text_delta", text="ok"))])
+
+        def get_final_message(self):
+            return final
+
+    def stream(**kwargs):
+        calls.append(kwargs)
+        return Ctx()
+
+    chat = AnthropicChat("claude-sonnet-5-5", "KEY")
+    chat.client = SimpleNamespace(messages=SimpleNamespace(stream=stream),
+                                  beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
+    c = chat.complete("BLÄTTER", [ChatMessage("user", "Abschnitt 1")], GenParams(cache="system"))
+    assert calls[-1]["system"] == [{"type": "text", "text": "BLÄTTER", "cache_control": {"type": "ephemeral"}}]
+    assert "cache_control" not in calls[-1]
+    assert (c.usage.input_tokens, c.usage.cache_write_tokens) == (5100, 5000)
+    chat.complete("KURZ", [ChatMessage("user", "Frage")], GenParams())
+    assert calls[-1]["system"] == "KURZ" and "cache_control" not in calls[-1]
+    with pytest.raises(ValueError):  # die Attrappe antwortet ohne JSON; es geht nur um die Anfrage
+        chat.complete_json("S", "P", GenParams(cache="system"))  # bleibt auch bei JSON erhalten
+    assert calls[-1]["system"][0]["cache_control"] == {"type": "ephemeral"}

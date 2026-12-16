@@ -32,6 +32,10 @@ class GenParams:
     # JSON-Schema für die Antwort (nur mit json_mode): Anbieter, die es können, halten es strikt ein; die übrigen
     # ignorieren es – wer es braucht, beschreibt es dann im Auftrag (so die Recherche, research_adapters.py)
     json_schema: dict | None = None
+    # Zwischenspeicher des Anbieters (Prompt-Caching): "system" = den System-Prompt zwischenspeichern, weil er in den
+    # nächsten Minuten wieder genau so kommt (Auswertungsblätter beim Schreiben der Abschnitte, ganze Texte bei
+    # Folgefragen). Sonst nichts: Claude verrechnet das Schreiben mit dem 1,25-Fachen des Eingabepreises.
+    cache: str = ""
 
 
 @dataclass
@@ -39,6 +43,7 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
+    cache_write_tokens: int = 0  # in den Zwischenspeicher geschrieben (in input_tokens enthalten; nur Claude meldet es)
     requests: int = 0
     # davon fürs Denken (in output_tokens enthalten); None: der Anbieter meldet es nicht getrennt (Claude)
     thinking_tokens: int | None = None
@@ -47,6 +52,7 @@ class Usage:
         self.input_tokens += other.input_tokens
         self.output_tokens += other.output_tokens
         self.cache_read_tokens += other.cache_read_tokens
+        self.cache_write_tokens += other.cache_write_tokens
         self.requests += other.requests
         if other.thinking_tokens is not None:
             self.thinking_tokens = (self.thinking_tokens or 0) + other.thinking_tokens
@@ -56,6 +62,7 @@ class Usage:
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "cache_read_tokens": self.cache_read_tokens,
+            "cache_write_tokens": self.cache_write_tokens,
             "requests": self.requests,
         }
 
@@ -180,7 +187,8 @@ class ChatModel(ABC):
         usage_log.record(self.provider, self.model, kind="chat", task=self.meter.task if self.meter else "",
                          effort=params.effort, max_tokens=params.max_tokens, input_tokens=u.input_tokens,
                          output_tokens=u.output_tokens, thinking_tokens=u.thinking_tokens,
-                         cache_read_tokens=u.cache_read_tokens, visible_chars=chars, stop=ev.stop_reason)
+                         cache_read_tokens=u.cache_read_tokens, cache_write_tokens=u.cache_write_tokens,
+                         visible_chars=chars, stop=ev.stop_reason)
 
     def complete(self, system: str, messages: list[ChatMessage], params: GenParams) -> Completion:
         parts: list[str] = []
@@ -197,7 +205,7 @@ class ChatModel(ABC):
     def complete_json(self, system: str, prompt: str, params: GenParams | None = None) -> object:
         """Antwort als JSON; ein zweiter Versuch mit Korrekturhinweis bei ungültigem JSON."""
         params = params or GenParams()
-        params = GenParams(params.max_tokens, params.temperature, params.effort, json_mode=True)
+        params = replace(params, json_mode=True)
         messages = [ChatMessage("user", prompt)]
         c = self.complete(system, messages, params)
         kind = truncation(c.stop_reason)

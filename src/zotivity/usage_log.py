@@ -1,7 +1,7 @@
 """Protokoll der Modellaufrufe für die Kostenanzeige (Leiste, Kachel unter Sprachmodelle) und die gelernte Denklänge.
 
 Eine Zeile je Aufruf in ``usage.sqlite3`` im Datenordner – nur Zahlen, keine Texte: Zeit, Anbieter, Modell, Art der
-Aufgabe, Denktiefe, Token (Eingabe, Ausgabe, davon Denken, gelesener Cache), Länge des sichtbaren Texts, Abbruchgrund
+Aufgabe, Denktiefe, Token (Eingabe, Ausgabe, davon Denken, gelesener und geschriebener Cache), Länge des sichtbaren Texts, Abbruchgrund
 und die geschätzten Kosten zum Preis von damals (Preis von heute nur, wenn damals keiner bekannt war). Die Datei liegt
 bewusst nicht im Index: Ein neu aufgebauter Index soll die Kosten nicht mitnehmen.
 
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS calls (
     output_tokens INTEGER NOT NULL DEFAULT 0,
     thinking_tokens INTEGER,
     cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
     visible_chars INTEGER,
     stop TEXT NOT NULL DEFAULT '',
     estimated INTEGER NOT NULL DEFAULT 0,
@@ -62,6 +63,9 @@ def enable(get_llm: Callable, path=None) -> None:
     _path = path or (paths.data_dir() / "usage.sqlite3")
     with _db() as con:
         con.executescript(_SCHEMA)
+        columns = {r["name"] for r in con.execute("PRAGMA table_info(calls)")}
+        if "cache_write_tokens" not in columns:  # Dateien vor 1.3.7 (auch aus einer älteren Sicherung)
+            con.execute("ALTER TABLE calls ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0")
 
 
 def disable() -> None:
@@ -95,7 +99,7 @@ def _llm():
 
 def record(provider: str, model: str, *, kind: str = "chat", task: str = "", effort: str = "", max_tokens: int | None = None,
            input_tokens: int = 0, output_tokens: int = 0, thinking_tokens: int | None = None, cache_read_tokens: int = 0,
-           visible_chars: int | None = None, stop: str = "", estimated: bool = False) -> None:
+           cache_write_tokens: int = 0, visible_chars: int | None = None, stop: str = "", estimated: bool = False) -> None:
     """Einen Aufruf festhalten. Nie mit Fehler: Das Protokoll darf keinen Aufruf scheitern lassen."""
     if not enabled():
         return
@@ -104,16 +108,16 @@ def record(provider: str, model: str, *, kind: str = "chat", task: str = "", eff
         if not pricing.is_local(provider):
             price = pricing.price_for(_llm(), provider, model)
             if price:
-                cost = pricing.cost(price, input_tokens, output_tokens, cache_read_tokens)
+                cost = pricing.cost(price, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
                 currency, source = price.currency, price.source
         with _lock, _db() as con:
             con.execute(
                 "INSERT INTO calls (ts, provider, model, kind, task, effort, max_tokens, input_tokens, output_tokens, "
-                "thinking_tokens, cache_read_tokens, visible_chars, stop, estimated, cost, currency, price_source) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "thinking_tokens, cache_read_tokens, cache_write_tokens, visible_chars, stop, estimated, cost, currency, "
+                "price_source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (time.time(), provider or "", model or "", kind, task or "", effort or "", max_tokens,
                  int(input_tokens or 0), int(output_tokens or 0), thinking_tokens, int(cache_read_tokens or 0),
-                 visible_chars, stop or "", int(bool(estimated)), cost, currency, source))
+                 int(cache_write_tokens or 0), visible_chars, stop or "", int(bool(estimated)), cost, currency, source))
     except Exception as e:  # noqa: BLE001
         log.warning("Aufruf nicht protokolliert: %s", e)
 
@@ -157,12 +161,13 @@ def _row_cost(r, llm) -> tuple[float | None, str | None, bool]:
     price = pricing.price_for(llm, r["provider"], r["model"], day)
     if not price:
         return None, None, False
-    return pricing.cost(price, r["input_tokens"], r["output_tokens"], r["cache_read_tokens"]), price.currency, True
+    return (pricing.cost(price, r["input_tokens"], r["output_tokens"], r["cache_read_tokens"], r["cache_write_tokens"]),
+            price.currency, True)
 
 
 def _empty() -> dict:
-    return {"requests": 0, "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "cost": {},
-            "later": False, "unpriced_requests": 0}
+    return {"requests": 0, "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0,
+            "cache_write_tokens": 0, "cost": {}, "later": False, "unpriced_requests": 0}
 
 
 def _add(acc: dict, r, c: float | None, cur: str | None, later: bool) -> None:
@@ -171,6 +176,7 @@ def _add(acc: dict, r, c: float | None, cur: str | None, later: bool) -> None:
     acc["output_tokens"] += r["output_tokens"]
     acc["thinking_tokens"] += r["thinking_tokens"] or 0
     acc["cache_read_tokens"] += r["cache_read_tokens"] or 0
+    acc["cache_write_tokens"] += r["cache_write_tokens"] or 0
     if c is not None and cur:
         acc["cost"][cur] = acc["cost"].get(cur, 0.0) + c
         acc["later"] = acc["later"] or later

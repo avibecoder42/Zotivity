@@ -205,12 +205,18 @@ export function helpView() {
       .finally(() => { st.loading = false; update(); });
   }
   const chapters = st.chapters || [];
-  // Sprung an ein Kapitel (openHelp('…'))
+  // Sprung an ein Kapitel oder einen Unterabschnitt (openHelp('…'))
   if (st.jump && chapters.length) {
     const q = st.jump.toLowerCase();
     const ci = chapters.findIndex(c => c.title.toLowerCase().includes(q));
     st.jump = null;
     if (ci >= 0) reveal(`help-${ci}`, { center: false });
+    else {
+      for (const [i, c] of chapters.entries()) {
+        const bi = c.blocks.findIndex(b => b.type === 'h3' && b.text.toLowerCase().includes(q));
+        if (bi >= 0) { reveal(`help-${i}-${bi}`, { center: false }); break; }
+      }
+    }
   }
   const { words, hits } = searchHelp(chapters, st.query);
   terms = words;

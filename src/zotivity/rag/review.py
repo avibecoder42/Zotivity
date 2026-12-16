@@ -1607,8 +1607,9 @@ class ReviewService:
         # eingetragene Zahl oder «Automatisch» = Grenze des Modells, höchstens 64 000).
         limit = model_info.output_limit(llm_cfg, model.provider, model.model)
         thinking = usage_log.learned_thinking(model.provider, model.model, effort, "Forschungsstand") or 0
+        # Die Blätter im System-Prompt sind für alle Abschnitte gleich: zwischenspeichern, der nächste liest sie günstig
         params = GenParams(max_tokens=max(min(4000, limit), min(limit, words * 4 + 4000 + thinking)),
-                           temperature=llm_cfg.temperature, effort=effort)
+                           temperature=llm_cfg.temperature, effort=effort, cache="system")
         c = model.complete(system, [ChatMessage("user", prompt)], params)
         text, stopped = c.text.strip(), truncation(c.stop_reason)
         if stopped == "length" and params.max_tokens >= limit:

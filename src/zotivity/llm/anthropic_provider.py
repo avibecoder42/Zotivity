@@ -88,10 +88,13 @@ class AnthropicChat(ChatModel):
             "model": self.model,
             "max_tokens": params.max_tokens,
             "messages": self._messages(messages),
-            # Automatisches Prompt-Caching: spart bei Folgefragen und langen Kontexten
-            "cache_control": {"type": "ephemeral"},
         }
-        if system:
+        if system and params.cache == "system":
+            # Nur den System-Prompt zwischenspeichern (kommt gleich wieder: Blätter, ganze Texte). Anthropic verrechnet
+            # das Schreiben mit dem 1,25-Fachen, das Lesen mit einem Bruchteil des Eingabepreises; unter der
+            # Mindestlänge des Modells wird nichts gespeichert und nichts verrechnet.
+            kwargs["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+        elif system:
             kwargs["system"] = system
         output_config: dict = {}
         if params.effort and supports_effort(self.model):
@@ -148,6 +151,7 @@ class AnthropicChat(ChatModel):
             + (getattr(u, "cache_read_input_tokens", 0) or 0),
             output_tokens=u.output_tokens or 0,
             cache_read_tokens=getattr(u, "cache_read_input_tokens", 0) or 0,
+            cache_write_tokens=getattr(u, "cache_creation_input_tokens", 0) or 0,
             requests=1,
         )
         yield StreamEvent("done", usage=usage, stop_reason=final.stop_reason or "", model=final.model)
