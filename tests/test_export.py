@@ -311,3 +311,15 @@ def test_word_tables_in_text_and_search_appendix(client):
     html = client.get(f"/api/export?kind=review&id={rid}&format=html")
     if html.status_code == 200:
         assert "<table" in html.text
+
+
+def test_selftest_uses_existing_export_helpers():
+    """Der Selbsttest im Installer ruft Hilfsfunktionen des Exports direkt auf – nach einer Umbenennung schlug er erst
+    beim Bauen fehl (1.3.7: _STYLES_XML → _styles_xml). Hier fällt das schon in den Tests auf."""
+    import inspect
+    import re as _re
+
+    from zotivity import exporting, selftest
+
+    names = set(_re.findall(r"exporting\.(\w+)", inspect.getsource(selftest)))
+    assert names and all(hasattr(exporting, n) for n in names), sorted(n for n in names if not hasattr(exporting, n))

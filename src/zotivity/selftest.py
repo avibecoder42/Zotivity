@@ -174,7 +174,10 @@ def run(out_dir: str) -> int:
         assert i18n.tr("Fertig", "en") == "Done", "englisches Wörterbuch fehlt"
         assert i18n.tr("Indexierung: X", "en") == "Indexing: X"
         assert [b.kind for b in exporting.blocks("## A\n\nText **fett**\n\n- Punkt")] == ["heading", "para", "item"]
-        minidom.parseString(exporting._STYLES_XML)  # Word-Vorlage gültig
+        for numbered in (False, True):  # Word-Vorlage gültig (mit und ohne nummerierte Überschriften)
+            minidom.parseString(exporting._styles_xml(numbered))
+        minidom.parseString(exporting._settings_xml(True))
+        assert [b.kind for b in exporting.blocks("| a | b |\n|---|--:|\n| x | 1 |")] == ["table"]
         return "Deutsch, Englisch; Export bereit"
 
     def embedding_runtime():
